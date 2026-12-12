@@ -35,11 +35,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.fallahibagaskara.museswitcher"
+        applicationId = "com.tpoh99.museswitcherproxy"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.7.5"
+        versionCode = 38
+        versionName = "1.7.6"
     }
 
     signingConfigs {
@@ -83,4 +83,6 @@ dependencies {
     // engine. Nothing else.
     implementation("androidx.webkit:webkit:1.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Unit tests for the built-in proxy endpoint parser (fork addition).
+    testImplementation("junit:junit:4.13.2")
 }
