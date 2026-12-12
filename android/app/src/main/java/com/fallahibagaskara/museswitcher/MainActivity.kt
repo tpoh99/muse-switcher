@@ -546,7 +546,7 @@ class MainActivity : Activity() {
         col.addView(ui.label("Proxy wilayah", 17f, ui.text, true))
         col.addView(ui.spacer(12))
         val pxInner = ui.row()
-        pxInner.addView(ui.colorTile("🌐", if (proxyManager.settings.enabled) "#22C55E" else "#6B7186", 36, 18f, 9))
+        pxInner.addView(ui.colorTile("🌐", if (proxyManager.settings.enabled) "#FF7A00" else "#5B4370", 36, 18f, 9))
         val pxCol = ui.column()
         pxCol.addView(ui.label(
             if (proxyManager.settings.enabled) "Proxy aktif" else "Proxy mati", 15f, ui.text, true))
@@ -564,7 +564,7 @@ class MainActivity : Activity() {
         col.addView(ui.label("Backup", 17f, ui.text, true))
         col.addView(ui.spacer(12))
         val bkInner = ui.row()
-        bkInner.addView(ui.colorTile("⇪", "#007AFF", 36, 18f, 9))
+        bkInner.addView(ui.colorTile("⇪", "#FF2E88", 36, 18f, 9))
         val bkCol = ui.column()
         bkCol.addView(ui.label("Export / Import backup", 15f, ui.text, true))
         bkCol.addView(ui.mutedLabel("Plain cookies backup (JSON)", 12f))
@@ -577,7 +577,7 @@ class MainActivity : Activity() {
                 "so you can move accounts between devices.", 12f))
 
         col.addView(ui.spacer(12))
-        col.addView(ui.mutedLabel("Muse Switcher 1.7.6 · Android · Proxy edition (fork tpoh99)", 11f))
+        col.addView(ui.mutedLabel("Muse Switcher 1.7.7 · Android · Proxy edition (fork tpoh99)", 11f))
         val page = ui.column(col)
         page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(32))
         return ui.scroll(page)
@@ -1332,7 +1332,7 @@ class MainActivity : Activity() {
         if (m.isUser) {
             r.addView(ui.label("Me", 14f, ui.accent, true), ui.lp(0, weight = 1f))
         } else {
-            r.addView(ui.avatar(m.senderName, m.colorHex ?: "#2462EA", 30))
+            r.addView(ui.avatar(m.senderName, m.colorHex ?: "#FF2E88", 30))
             var head = "  " + m.senderName
             m.stageLabel?.let { head += " · $it" }
             if (m.autoRouted) head += " · @Muse"

@@ -1,6 +1,7 @@
 package com.fallahibagaskara.museswitcher
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
@@ -31,30 +32,44 @@ import android.widget.TextView
  * green/orange/red quota bars.
  */
 class Ui(val activity: Activity) {
-    val dark: Boolean =
-        (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
+    // Fork theme (tpoh99): always dark, TemanPintar-flavoured futuristic
+    // neon — deep plum background, hot pink (#FF0080 is TemanPintar's own
+    // pink) melting into glowing orange. No blue anywhere; the system
+    // light/dark setting is deliberately ignored so the app always looks
+    // like this.
+    val dark: Boolean = true
 
-    val bg = if (dark) Color.parseColor("#101218") else Color.parseColor("#F4F5F8")
-    val card = if (dark) Color.parseColor("#1B1E29") else Color.WHITE
-    val text = if (dark) Color.parseColor("#F2F3F7") else Color.parseColor("#16181F")
-    val muted = if (dark) Color.parseColor("#9AA0B4") else Color.parseColor("#6B7186")
-    val line = if (dark) Color.parseColor("#2A2E3E") else Color.parseColor("#E3E6EE")
-    val accent = Color.parseColor("#2462EA")
-    val danger = Color.parseColor("#DC2626")
+    val bg = Color.parseColor("#0D0616")
+    val card = Color.parseColor("#1D1030")
+    val inputBg = Color.parseColor("#150A24")
+    val text = Color.parseColor("#FFF5FA")
+    val muted = Color.parseColor("#C4AED6")
+    val line = Color.parseColor("#3D2260")
+    val accent = Color.parseColor("#FF2E88")
+    val accent2 = Color.parseColor("#FF7A00")
+    val danger = Color.parseColor("#FF3B5C")
 
-    // iOS AppTheme.heroGradient: SwiftUI .indigo -> .blue, top-leading to
-    // bottom-trailing. Used for the dashboard summary card and icon tiles.
-    val heroStart = Color.parseColor("#5856D6")
-    val heroEnd = Color.parseColor("#007AFF")
-    val indigo = heroStart
+    // Hero gradient: TemanPintar pink -> glowing orange, diagonal.
+    val heroStart = Color.parseColor("#FF0080")
+    val heroEnd = Color.parseColor("#FF7A00")
+    // Deep pink for text sitting on white pills (was indigo upstream).
+    val indigo = Color.parseColor("#C4005F")
 
     /** Quota color by how much is LEFT (iOS AppTheme.quotaColor): red <= 10, orange <= 30, else green. */
     fun quotaColor(remainingPercent: Int): Int = when {
-        remainingPercent <= 10 -> Color.parseColor("#EF4444")
-        remainingPercent <= 30 -> Color.parseColor("#F59E0B")
-        else -> Color.parseColor("#22C55E")
+        remainingPercent <= 10 -> Color.parseColor("#FF3B5C")
+        remainingPercent <= 30 -> Color.parseColor("#FF9500")
+        else -> Color.parseColor("#FF5CA8")
     }
+
+    /** Pink -> orange gradient pill/card background (fork theme). */
+    fun gradientRounded(radiusDp: Int = 12): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            colors = intArrayOf(heroStart, accent, heroEnd)
+            orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            cornerRadius = dp(radiusDp).toFloat()
+        }
 
     /** "5 min ago", "2 hr ago", "yesterday" — Android mirror of iOS
      *  AppTheme.relativeText (RelativeDateTimeFormatter, short style). */
@@ -132,7 +147,7 @@ class Ui(val activity: Activity) {
             text = s; isAllCaps = false; textSize = 14f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             when {
-                primary -> { background = rounded(accent, 12); setTextColor(Color.WHITE) }
+                primary -> { background = gradientRounded(12); setTextColor(Color.WHITE) }
                 dangerBtn -> { background = rounded(card, 12, line); setTextColor(danger) }
                 else -> { background = rounded(card, 12, line); setTextColor(this@Ui.text) }
             }
@@ -143,7 +158,7 @@ class Ui(val activity: Activity) {
 
     fun chip(s: String, selected: Boolean, onClick: () -> Unit): Button = Button(activity).apply {
         text = s; isAllCaps = false; textSize = 13f
-        background = if (selected) rounded(accent, 20) else rounded(card, 20, line)
+        background = if (selected) gradientRounded(20) else rounded(card, 20, line)
         setTextColor(if (selected) Color.WHITE else this@Ui.text)
         setPadding(dp(12), dp(4), dp(12), dp(4))
         minHeight = dp(36); minimumHeight = dp(36)
@@ -154,7 +169,7 @@ class Ui(val activity: Activity) {
         EditText(activity).apply {
             hint = hintText; setText(value)
             textSize = 15f; setTextColor(this@Ui.text); setHintTextColor(muted)
-            background = rounded(card, 12, line)
+            background = rounded(inputBg, 12, line)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             if (multiline) {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -168,6 +183,7 @@ class Ui(val activity: Activity) {
 
     fun check(s: String, checked: Boolean): CheckBox = CheckBox(activity).apply {
         text = s; isChecked = checked; textSize = 15f; setTextColor(this@Ui.text)
+        buttonTintList = ColorStateList.valueOf(accent)
     }
 
     fun avatar(name: String, colorHex: String, sizeDp: Int = 44): TextView = TextView(activity).apply {
@@ -209,9 +225,13 @@ class Ui(val activity: Activity) {
             canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, paint)
             val pct = remainingPercent.coerceIn(0, 100)
             if (pct == 0) return
-            paint.color = quotaColor(pct)
             val w = maxOf(height.toFloat(), width * pct / 100f)
+            paint.shader = LinearGradient(
+                0f, 0f, width.toFloat(), 0f,
+                heroStart, heroEnd, Shader.TileMode.CLAMP
+            )
             canvas.drawRoundRect(RectF(0f, 0f, w, height.toFloat()), r, r, paint)
+            paint.shader = null
         }
     }.apply { layoutParams = LinearLayout.LayoutParams(match, dp(8)) }
 
@@ -339,7 +359,7 @@ class Ui(val activity: Activity) {
     /** Borderless accent text button, like iOS "Manage". */
     fun textButton(s: String, onClick: () -> Unit): TextView = TextView(activity).apply {
         text = s; textSize = 15f
-        setTextColor(accent)
+        setTextColor(accent2)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         setPadding(dp(4), dp(4), dp(4), dp(4))
         isClickable = true; setOnClickListener { onClick() }
