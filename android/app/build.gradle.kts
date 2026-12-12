@@ -38,8 +38,8 @@ android {
         applicationId = "com.tpoh99.museswitcherproxy"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "1.7.8"
+        versionCode = 41
+        versionName = "1.7.9"
     }
 
     signingConfigs {
