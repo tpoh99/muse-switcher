@@ -5,10 +5,16 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -16,6 +22,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.URLUtil
 import android.webkit.WebView
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -31,6 +38,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -78,6 +86,9 @@ class MainActivity : Activity() {
     private var threadComposer: EditText? = null
     private var threadChips: LinearLayout? = null
     private var threadActions: LinearLayout? = null
+    private var threadAttachRow: LinearLayout? = null
+    /** File picked for the next group message (bytes in memory only). */
+    private var pendingAttachment: GroupAttachment? = null
     private val chipTargets = mutableSetOf<String>()
     private var chipAuto = false
     private var chipGroupId: String? = null
@@ -100,6 +111,7 @@ class MainActivity : Activity() {
         private const val REQ_IMPORT_FILE = 41
         private const val REQ_EXPORT_FILE = 42
         private const val REQ_WEB_FILE = 43
+        private const val REQ_ATTACH_FILE = 44
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,6 +165,9 @@ class MainActivity : Activity() {
             }
         }
         webViews.fileChooserHandler = { callback, params -> openWebFileChooser(callback, params) }
+        webViews.downloadHandler = { view, url, _, disposition, mime, length ->
+            handleDownload(view, url, disposition, mime, length)
+        }
         webViews.onPopupOpened = { accountId, popup -> showPopup(accountId, popup) }
         webViews.onPopupClosed = { accountId, popup -> hidePopup(accountId, popup) }
         webViews.onHostChanged = { accountId, view, host ->
@@ -253,7 +268,7 @@ class MainActivity : Activity() {
     private fun show(s: Screen) {
         screen = s
         threadMessages = null; threadScroll = null; threadComposer = null
-        threadChips = null; threadActions = null
+        threadChips = null; threadActions = null; threadAttachRow = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         uiLayer.removeAllViews()
         val view = when (s) {
@@ -365,6 +380,62 @@ class MainActivity : Activity() {
         return row
     }
 
+    /**
+     * Theme H magenta header band: title, subtitle, a translucent
+     * status pill and a white "+" circle, like the reference app.
+     */
+    private fun magentaHeader(
+        title: String, subtitle: String, pill: String, onPlus: (() -> Unit)?
+    ): View {
+        val band = ui.column()
+        band.background = ui.magentaBand()
+        band.setPadding(ui.dp(20), ui.dp(22), ui.dp(20), ui.dp(24))
+        band.addView(ui.whiteLabel(title, 26f, bold = true))
+        band.addView(ui.spacer(2))
+        band.addView(ui.whiteLabel(subtitle, 15f, alpha = 230))
+        band.addView(ui.spacer(16))
+        val row = ui.row()
+        row.addView(ui.bandPill(pill), ui.lp(0, weight = 1f, end = 12))
+        if (onPlus != null) row.addView(ui.whiteCircleButton("+", 48, onPlus))
+        band.addView(row)
+        return band
+    }
+
+    /** Theme H bottom navigation: Akun · Proxy · Grup · Backup. */
+    private fun bottomNav(active: String): View {
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.WHITE)
+            setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(10))
+            elevation = ui.dp(6).toFloat()
+        }
+        fun item(glyph: String, label: String, onClick: () -> Unit) {
+            val col = ui.column()
+            col.gravity = Gravity.CENTER_HORIZONTAL
+            val color = if (label == active) ui.accent else Color.parseColor("#9696A0")
+            val g = ui.label(glyph, 20f, color, true); g.gravity = Gravity.CENTER
+            val l = ui.label(label, 12f, color, label == active); l.gravity = Gravity.CENTER
+            col.addView(g); col.addView(l)
+            col.isClickable = true; col.setOnClickListener { onClick() }
+            nav.addView(col, ui.lp(0, weight = 1f))
+        }
+        item("⌂", "Akun") { show(Screen.Dashboard) }
+        item("◎", "Proxy") { show(Screen.Proxy) }
+        item("👥", "Grup") { show(Screen.Groups) }
+        item("⇪", "Backup") { backupMenu() }
+        return nav
+    }
+
+    /** Wrap a scrolling page with the bottom navigation pinned under it. */
+    private fun withBottomNav(page: View, active: String): View {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(ui.bg)
+        }
+        col.addView(page, LinearLayout.LayoutParams(ui.match, 0, 1f))
+        col.addView(bottomNav(active), LinearLayout.LayoutParams(ui.match, ui.wrap))
+        return col
+    }
+
     // ---- Dashboard ----
 
     private fun quotaRows(acc: MuseAccount): View {
@@ -416,21 +487,15 @@ class MainActivity : Activity() {
     }
 
     private fun dashboardScreen(): View {
+        // Theme H: magenta header band, white body, bottom navigation.
+        val root = ui.column()
+        root.addView(magentaHeader(
+            "Muse Switcher", "Proxy edition",
+            if (proxyManager.settings.enabled) "◎  Proxy aktif" else "◎  Proxy mati"
+        ) { show(Screen.AddAccount) })
         val col = ui.column()
-        // iOS navigation title + "+" toolbar button.
-        val titleRow = ui.row()
-        titleRow.addView(ui.gradientTile("M", 46, 22f))
-        val titleCol = ui.column()
-        titleCol.addView(ui.title("MUSE SWITCHER", 22f))
-        titleCol.addView(ui.monoLabel("// PROXY EDITION", 11f))
-        titleRow.addView(titleCol, ui.lp(0, weight = 1f, start = 12))
-        titleRow.addView(ui.monoLabel(
-            if (proxyManager.settings.enabled) "● ON" else "○ OFF", 12f,
-            if (proxyManager.settings.enabled) ui.accent else ui.muted
-        ), ui.lp(ui.wrap, end = 10))
-        titleRow.addView(ui.button("+", primary = true) { show(Screen.AddAccount) }, ui.lp(ui.wrap))
-        col.addView(titleRow)
-        col.addView(ui.spacer(16))
+        col.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(24))
+        root.addView(col)
 
         if (store.accounts.isEmpty()) {
             // iOS emptyState.
@@ -457,9 +522,9 @@ class MainActivity : Activity() {
             val heroInner = ui.column()
             val headRow = ui.row()
             val headCol = ui.column()
-            headCol.addView(ui.monoLabel("SYS.STATUS", 11f))
+            headCol.addView(ui.whiteLabel("Status akun", 13f, alpha = 230, bold = true))
             headCol.addView(ui.spacer(4))
-            headCol.addView(ui.whiteLabel(if (n == 1) "1 ACCOUNT" else "$n ACCOUNTS", 22f, bold = true))
+            headCol.addView(ui.whiteLabel(if (n == 1) "1 account" else "$n accounts", 24f, bold = true))
             headCol.addView(ui.spacer(2))
             val loggedIn = store.accounts.count { it.cookies.isNotEmpty() }
             val checked = store.accounts.count { store.quota[it.id] != null }
@@ -529,8 +594,22 @@ class MainActivity : Activity() {
             col.addView(accHead)
             col.addView(ui.spacer(12))
 
-            for (acc in store.accounts) {
+            // One white card, black strip on top (theme H reference).
+            val accCard = ui.column()
+            accCard.background = ui.rounded(Color.WHITE, 20, ui.line)
+            accCard.elevation = ui.dp(2).toFloat()
+            val strip = ui.row()
+            strip.background = ui.rounded(Color.parseColor("#120A16"), 20)
+            strip.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+            strip.addView(ui.whiteLabel("$n accounts", 16f, bold = true), ui.lp(0, weight = 1f))
+            val attention = store.accounts.count { it.cookies.isEmpty() }
+            strip.addView(ui.whiteLabel(
+                if (attention > 0) "$attention needs attention" else "all logged in",
+                13f, alpha = 220))
+            accCard.addView(strip)
+            store.accounts.forEachIndexed { index, acc ->
                 val inner = ui.column()
+                inner.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
                 val r = ui.row()
                 r.addView(ui.avatar(acc.name, acc.colorHex, 52))
                 val names = ui.column()
@@ -538,17 +617,41 @@ class MainActivity : Activity() {
                 names.addView(ui.mutedLabel(
                     acc.email ?: if (acc.cookies.isNotEmpty()) "Logged in" else "Not logged in", 15f))
                 r.addView(names, ui.lp(0, weight = 1f, start = 12))
-                if (webViews.quota.isRefreshing(acc.id)) {
-                    r.addView(ui.mutedLabel("…", 17f))
-                } else {
-                    r.addView(ui.label("›", 22f, ui.accent))
-                }
+                r.addView(ui.button("Buka", primary = true) { show(Screen.Account(acc.id)) }, ui.lp(ui.wrap))
                 inner.addView(r)
-                inner.addView(ui.spacer(14))
+                inner.addView(ui.spacer(12))
                 inner.addView(quotaRows(acc))
-                col.addView(ui.cardView(inner) { show(Screen.Account(acc.id)) })
-                col.addView(ui.spacer(12))
+                inner.isClickable = true
+                inner.setOnClickListener { show(Screen.Account(acc.id)) }
+                accCard.addView(inner)
+                if (index < store.accounts.size - 1) {
+                    val div = ui.hairline(ui.line)
+                    val divWrap = ui.column(div)
+                    divWrap.setPadding(ui.dp(16), 0, ui.dp(16), 0)
+                    accCard.addView(divWrap)
+                }
             }
+            col.addView(accCard)
+            col.addView(ui.spacer(16))
+            col.addView(ui.button("Tambah akun", primary = true) { show(Screen.AddAccount) })
+            col.addView(ui.spacer(18))
+            // Menu circles, theme H reference style.
+            val menuRow = ui.row()
+            fun menuItem(glyph: String, label: String, onClick: () -> Unit) {
+                val item = ui.column()
+                item.gravity = Gravity.CENTER_HORIZONTAL
+                item.addView(ui.gradientTile(glyph, 56, 24f))
+                item.addView(ui.spacer(6))
+                val l = ui.label(label, 13f, ui.text, true); l.gravity = Gravity.CENTER
+                item.addView(l)
+                item.isClickable = true; item.setOnClickListener { onClick() }
+                menuRow.addView(item, ui.lp(0, weight = 1f))
+            }
+            menuItem("◎", "Proxy") { show(Screen.Proxy) }
+            menuItem("⇪", "Backup") { backupMenu() }
+            menuItem("👥", "Grup") { show(Screen.Groups) }
+            menuItem("⚙", "Atur") { manageSelected.clear(); show(Screen.Manage) }
+            col.addView(menuRow)
         }
 
         // ---- Built-in proxy ----
@@ -556,7 +659,7 @@ class MainActivity : Activity() {
         col.addView(ui.monoLabel("// PROXY WILAYAH", 14f))
         col.addView(ui.spacer(12))
         val pxInner = ui.row()
-        pxInner.addView(ui.colorTile("🌐", if (proxyManager.settings.enabled) "#FF0080" else "#2A051A", 36, 18f, 9))
+        pxInner.addView(ui.colorTile("◎", "#ED005A", 44, 20f, 9))
         val pxCol = ui.column()
         pxCol.addView(ui.label(
             if (proxyManager.settings.enabled) "Proxy aktif" else "Proxy mati", 15f, ui.text, true))
@@ -574,7 +677,7 @@ class MainActivity : Activity() {
         col.addView(ui.monoLabel("// BACKUP", 14f))
         col.addView(ui.spacer(12))
         val bkInner = ui.row()
-        bkInner.addView(ui.colorTile("⇪", "#FF2E88", 36, 18f, 9))
+        bkInner.addView(ui.colorTile("⇪", "#FF2E88", 44, 20f, 9))
         val bkCol = ui.column()
         bkCol.addView(ui.label("Export / Import backup", 15f, ui.text, true))
         bkCol.addView(ui.mutedLabel("Plain cookies backup (JSON)", 12f))
@@ -587,10 +690,8 @@ class MainActivity : Activity() {
                 "so you can move accounts between devices.", 12f))
 
         col.addView(ui.spacer(12))
-        col.addView(ui.monoLabel("MUSE SWITCHER 1.7.8 · PROXY EDITION", 10f, ui.muted))
-        val page = ui.column(col)
-        page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(32))
-        return ui.scroll(page)
+        col.addView(ui.mutedLabel("Muse Switcher 1.7.9 · Proxy edition", 11f))
+        return withBottomNav(ui.scroll(root), "Akun")
     }
 
     private fun refreshLiveQuota() {
@@ -817,9 +918,14 @@ class MainActivity : Activity() {
             }
         }
 
+        val root = ui.column()
+        root.addView(magentaHeader(
+            "Proxy wilayah", "Login terlihat dari negara lain",
+            if (saved.enabled) "◎  Proxy aktif · ${saved.host}" else "◎  Proxy mati"
+        ) { show(Screen.Dashboard) })
         val col = ui.column()
-        col.addView(header("Proxy wilayah") { show(Screen.Dashboard) })
-        col.addView(ui.spacer(12))
+        col.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(24))
+        root.addView(col)
         col.addView(ui.mutedLabel(
             "Pakai proxy milikmu sendiri (mis. Ghost Proxies) supaya login Muse terlihat dari negara lain — " +
                 "pilih server Singapore, Jepang, atau Amerika. Tidak perlu aplikasi VPN terpisah. " +
@@ -911,9 +1017,7 @@ class MainActivity : Activity() {
                 "sudah terlanjur kena daftar tunggu/flag atau proxy yang terdeteksi VPN tetap bisa ditolak Muse — " +
                 "tes pakai akun cadangan dulu.", 12f))
 
-        val page = ui.column(col)
-        page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(32))
-        return ui.scroll(page)
+        return withBottomNav(ui.scroll(root), "Proxy")
     }
 
     // ---- Manage: rename, reorder, multi-select delete ----
@@ -1123,6 +1227,11 @@ class MainActivity : Activity() {
                     toast("Backup saved. Keep it like a password, delete copies you do not need.")
                 } catch (e: Exception) { toast("The backup could not be written.") }
             }
+            REQ_ATTACH_FILE -> {
+                if (resultCode != RESULT_OK) return
+                val uri = data?.data ?: return
+                readAttachment(uri)
+            }
             REQ_WEB_FILE -> {
                 val callback = webFileCallback; webFileCallback = null
                 val uris = when {
@@ -1135,6 +1244,194 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    // ---- Group-chat attachment picker ----
+
+    private fun pickAttachment() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try {
+            startActivityForResult(intent, REQ_ATTACH_FILE)
+        } catch (e: Exception) { toast("No file picker on this device.") }
+    }
+
+    private fun readAttachment(uri: Uri) {
+        scope.launch {
+            val attachment = withContext(Dispatchers.IO) {
+                try {
+                    var name = "lampiran"
+                    var size = -1L
+                    contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0) cursor.getString(nameIdx)?.let { name = it }
+                            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                        }
+                    }
+                    if (size > FileLogic.MAX_ATTACHMENT_BYTES) return@withContext null
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: return@withContext null
+                    if (bytes.size > FileLogic.MAX_ATTACHMENT_BYTES) return@withContext null
+                    GroupAttachment(
+                        name = FileLogic.safeFileName(name),
+                        mimeType = contentResolver.getType(uri) ?: "application/octet-stream",
+                        base64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                        sizeBytes = bytes.size.toLong()
+                    )
+                } catch (e: Exception) { null }
+            }
+            if (attachment == null) {
+                alert("Lampiran gagal",
+                    "File tidak bisa dibaca, atau ukurannya lebih dari " +
+                        "${FileLogic.formatSize(FileLogic.MAX_ATTACHMENT_BYTES)}. " +
+                        "Untuk file besar, lampirkan lewat halaman akunnya langsung.")
+            } else {
+                pendingAttachment = attachment
+                (screen as? Screen.Thread)?.let { updateThread(it.groupId) }
+                toast("Lampiran siap: ${attachment.name}")
+            }
+        }
+    }
+
+    // ---- WebView downloads ----
+    //
+    // A download tap in any account page lands here. The file is
+    // fetched INSIDE that account's page (fetch with credentials), so
+    // the account's own login cookies apply — DownloadManager would
+    // not have them, profiles are isolated per account. Bytes come
+    // back in base64 chunks and are saved to the Downloads folder.
+
+    private fun handleDownload(
+        view: WebView, url: String, disposition: String?, mime: String?, length: Long
+    ) {
+        val fileName = FileLogic.safeFileName(
+            URLUtil.guessFileName(url, disposition, mime))
+        if (length > FileLogic.MAX_DOWNLOAD_BYTES) {
+            alert("Download terlalu besar",
+                "$fileName ukurannya ${FileLogic.formatSize(length)}, batas app ini " +
+                    "${FileLogic.formatSize(FileLogic.MAX_DOWNLOAD_BYTES)}.")
+            return
+        }
+        toast("Mengunduh $fileName…")
+        scope.launch {
+            val saved = downloadInPage(view, url, fileName, mime)
+            if (saved != null) toast("Tersimpan di Downloads: $saved")
+            else alert("Download gagal",
+                "$fileName tidak bisa diunduh dari halaman ini. " +
+                    "Coba lagi, atau buka link-nya di halaman akun tersebut.")
+        }
+    }
+
+    private suspend fun downloadInPage(
+        view: WebView, url: String, fileName: String, mime: String?
+    ): String? {
+        val startJs = """
+            (() => { try {
+              window.__museDl = { state: 'loading', size: 0, type: '', error: '' };
+              fetch(${org.json.JSONObject.quote(url)}, { credentials: 'include' })
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+                .then(b => b.arrayBuffer().then(buf => {
+                  window.__museDl.data = new Uint8Array(buf);
+                  window.__museDl.size = buf.byteLength;
+                  window.__museDl.type = b.type || '';
+                  window.__museDl.state = 'ready';
+                }))
+                .catch(e => {
+                  window.__museDl.state = 'error';
+                  window.__museDl.error = String(e && e.message || e);
+                });
+              return JSON.stringify({ ok: true });
+            } catch (e) { return JSON.stringify({ ok: false }); } })();
+        """.trimIndent()
+        if (view.evalJson(startJs)?.optBoolean("ok") != true) return null
+        var size = -1L
+        var type = mime ?: "application/octet-stream"
+        for (i in 0 until 240) { // up to ~2 minutes
+            delay(500)
+            val state = view.evalJson(
+                "(() => { const d = window.__museDl || {}; " +
+                    "return JSON.stringify({ state: d.state || 'gone', size: d.size || 0, type: d.type || '' }); })();"
+            ) ?: continue
+            when (state.optString("state")) {
+                "ready" -> {
+                    size = state.optLong("size")
+                    state.optString("type").takeIf { it.isNotBlank() }?.let { type = it }
+                    break
+                }
+                "error", "gone" -> return null
+            }
+        }
+        if (size < 0 || size > FileLogic.MAX_DOWNLOAD_BYTES) return null
+        val chunkSize = 256 * 1024
+        val out = java.io.ByteArrayOutputStream()
+        var offset = 0L
+        while (offset < size) {
+            val chunkJs = """
+                (() => { try {
+                  const d = window.__museDl;
+                  if (!d || !d.data) return JSON.stringify({ ok: false });
+                  const part = d.data.subarray($offset, ${offset + chunkSize});
+                  let bin = '';
+                  const step = 8192;
+                  for (let i = 0; i < part.length; i += step) {
+                    bin += String.fromCharCode.apply(null, part.subarray(i, i + step));
+                  }
+                  return JSON.stringify({ ok: true, b64: btoa(bin), len: part.length });
+                } catch (e) { return JSON.stringify({ ok: false }); } })();
+            """.trimIndent()
+            val chunk = view.evalJson(chunkJs) ?: return null
+            if (!chunk.optBoolean("ok")) return null
+            val bytes = try {
+                Base64.decode(chunk.optString("b64"), Base64.DEFAULT)
+            } catch (e: Exception) { return null }
+            if (bytes.isEmpty()) return null
+            out.write(bytes)
+            offset += bytes.size
+        }
+        view.evalJs("(() => { try { delete window.__museDl; } catch (_) {} })();")
+        return saveToDownloads(fileName, type, out.toByteArray())
+    }
+
+    private suspend fun saveToDownloads(fileName: String, mime: String, bytes: ByteArray): String? =
+        withContext(Dispatchers.IO) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: return@withContext null
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                    fileName
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS)
+                    dir.mkdirs()
+                    var target = java.io.File(dir, fileName)
+                    var n = 1
+                    while (target.exists()) {
+                        val dot = fileName.lastIndexOf('.')
+                        val renamed = if (dot > 0)
+                            fileName.substring(0, dot) + " ($n)" + fileName.substring(dot)
+                        else "$fileName ($n)"
+                        target = java.io.File(dir, renamed); n++
+                    }
+                    target.writeBytes(bytes)
+                    target.name
+                }
+            } catch (e: Exception) { null }
+        }
 
     // ---- Cookie tutorial (iOS text, phone wording adapted to Android) ----
 
@@ -1230,8 +1527,8 @@ class MainActivity : Activity() {
             col.addView(ui.spacer(12))
         }
         val page = ui.column(col)
-        page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(32))
-        return ui.scroll(page)
+        page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(24))
+        return withBottomNav(ui.scroll(page), "Grup")
     }
 
     private fun threadScreen(groupId: String): View {
@@ -1244,13 +1541,13 @@ class MainActivity : Activity() {
         }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(ui.card); setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
+            background = ui.magentaBand(); setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(14))
         }
         bar.addView(ui.button("‹") { show(Screen.Groups) }, ui.lp(ui.wrap, end = 8))
         val titles = ui.column()
-        titles.addView(ui.label(group.name.ifEmpty { "Group" }, 17f, ui.text, true))
-        titles.addView(ui.mutedLabel(
-            "${group.workflowMode.label} · ${group.members.count { store.account(it.accountId) != null }} members · max ${GroupEngine.MAX_CONCURRENT} at once", 11f))
+        titles.addView(ui.whiteLabel(group.name.ifEmpty { "Group" }, 17f, bold = true))
+        titles.addView(ui.whiteLabel(
+            "${group.workflowMode.label} · ${group.members.count { store.account(it.accountId) != null }} members · max ${GroupEngine.MAX_CONCURRENT} at once", 11f, alpha = 220))
         bar.addView(titles, ui.lp(0, weight = 1f))
         bar.addView(ui.button("Settings") { show(Screen.GroupSettings(groupId)) }, ui.lp(ui.wrap))
         col.addView(bar)
@@ -1271,11 +1568,17 @@ class MainActivity : Activity() {
         }
         col.addView(chipScroll)
 
+        val attachRow = ui.row()
+        attachRow.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), 0)
+        threadAttachRow = attachRow
+        col.addView(attachRow)
+
         val composer = ui.input("Message…  @all, @name, or @Muse", multiline = true, minLines = 2)
         threadComposer = composer
         val inputRow = ui.row()
         inputRow.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(4))
         inputRow.addView(ui.button("@") { mentionPicker(groupId) }, ui.lp(ui.wrap, end = 8))
+        inputRow.addView(ui.button("📎") { pickAttachment() }, ui.lp(ui.wrap, end = 8))
         inputRow.addView(composer, ui.lp(0, weight = 1f))
         col.addView(inputRow)
 
@@ -1314,6 +1617,14 @@ class MainActivity : Activity() {
                 }, ui.lp(ui.wrap, end = 6))
             }
         }
+        threadAttachRow?.let { row ->
+            row.removeAllViews()
+            pendingAttachment?.let { att ->
+                row.addView(ui.chip("📎 ${att.name} · ${FileLogic.formatSize(att.sizeBytes)}  ✕", true) {
+                    pendingAttachment = null; updateThread(groupId)
+                }, ui.lp(ui.wrap))
+            }
+        }
         threadActions?.let { actions ->
             actions.removeAllViews()
             if (engine.isRunning) {
@@ -1322,10 +1633,12 @@ class MainActivity : Activity() {
             } else {
                 actions.addView(ui.button("Send", primary = true) {
                     val text = threadComposer?.text?.toString() ?: ""
-                    val refusal = engine.send(groupId, text, chipTargets.toList(), chipAuto)
+                    val refusal = engine.send(
+                        groupId, text, chipTargets.toList(), chipAuto, pendingAttachment)
                     if (refusal != null) alert("Not sent", refusal)
                     else {
                         threadComposer?.setText("")
+                        pendingAttachment = null
                         updateThread(groupId, scrollToBottom = true)
                     }
                 }, ui.lp(0, weight = 1f))
@@ -1342,7 +1655,7 @@ class MainActivity : Activity() {
         if (m.isUser) {
             r.addView(ui.label("Me", 14f, ui.accent, true), ui.lp(0, weight = 1f))
         } else {
-            r.addView(ui.avatar(m.senderName, m.colorHex ?: "#FF2E88", 30))
+            r.addView(ui.avatar(m.senderName, m.colorHex ?: "#ED005A", 30))
             var head = "  " + m.senderName
             m.stageLabel?.let { head += " · $it" }
             if (m.autoRouted) head += " · @Muse"
@@ -1357,6 +1670,10 @@ class MainActivity : Activity() {
         }
         inner.addView(r)
         val progress = engine.progressByMessage[m.id]
+        for (attName in m.attachments) {
+            inner.addView(ui.spacer(6))
+            inner.addView(ui.label("📎 $attName", 14f, ui.accent, true))
+        }
         if (m.content.isNotEmpty()) {
             inner.addView(ui.spacer(6))
             inner.addView(ui.label(m.content, 14f).apply { setTextIsSelectable(true) })
@@ -1370,6 +1687,18 @@ class MainActivity : Activity() {
         m.error?.let {
             inner.addView(ui.spacer(6))
             inner.addView(ui.label(it, 13f, ui.danger))
+        }
+        // Links in a reply: open them inside that account's own page,
+        // so login cookies apply and downloads are caught by the app.
+        if (!m.isUser && m.accountId != null && store.account(m.accountId) != null) {
+            for (url in FileLogic.extractUrls(m.content)) {
+                inner.addView(ui.spacer(8))
+                inner.addView(ui.button("⬇ Buka / download link") {
+                    val acc = store.account(m.accountId) ?: return@button
+                    webViews.webView(acc).loadUrl(url)
+                    show(Screen.Account(acc.id))
+                })
+            }
         }
         val card = ui.cardView(inner)
         card.setOnLongClickListener { messageMenu(groupId, m); true }

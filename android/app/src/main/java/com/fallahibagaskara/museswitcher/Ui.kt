@@ -34,180 +34,117 @@ import android.widget.TextView
  * green/orange/red quota bars.
  */
 class Ui(val activity: Activity) {
-    // Theme E (approved by Mas 2026-12-12): black + pink neon,
-    // futuristic robotic HUD. Pure black background, near-black panels,
-    // hot pink neon borders/glow, white text for readability. Always
-    // dark; the system light/dark setting is deliberately ignored.
-    val dark: Boolean = true
+    // Theme H (approved by Mas 2026-12-12, modelled on the Smartfren
+    // app he showed): magenta header band, clean white body, white
+    // cards with a thin grey outline, pink circular icons and solid
+    // pink buttons. Bright and cheerful; no HUD boxes or corner ticks
+    // (theme E hurt his eyes). Always light.
+    val dark: Boolean = false
 
-    val bg = Color.parseColor("#050509")
-    val card = Color.parseColor("#0E0C14")
-    val inputBg = Color.parseColor("#0A0812")
-    val text = Color.WHITE
-    val muted = Color.parseColor("#C9B8D4")
-    val line = Color.parseColor("#40263C")
-    val accent = Color.parseColor("#FF2E88")
-    val accent2 = Color.parseColor("#FF96C8")
-    val danger = Color.parseColor("#FF3B5C")
+    val bg = Color.parseColor("#FAFAFC")
+    val card = Color.WHITE
+    val inputBg = Color.WHITE
+    val text = Color.parseColor("#1E1E24")
+    val muted = Color.parseColor("#6E6E78")
+    val line = Color.parseColor("#E4E4EA")
+    val accent = Color.parseColor("#ED005A")
+    val accent2 = Color.parseColor("#FF2E88")
+    val danger = Color.parseColor("#D81B60")
 
-    // Neon gradient: hot pink -> soft pink.
-    val heroStart = Color.parseColor("#FF0080")
-    val heroEnd = Color.parseColor("#FF5CA8")
+    // Header gradient: deep magenta -> hot pink.
+    val heroStart = Color.parseColor("#C80050")
+    val heroEnd = Color.parseColor("#FF2E88")
     // Deep pink for text sitting on white pills.
     val indigo = Color.parseColor("#C4005F")
 
     /** Quota color by how much is LEFT (iOS AppTheme.quotaColor): red <= 10, orange <= 30, else green. */
     fun quotaColor(remainingPercent: Int): Int = when {
         remainingPercent <= 10 -> Color.parseColor("#FF3B5C")
-        remainingPercent <= 30 -> Color.parseColor("#FF7AB8")
-        else -> Color.parseColor("#FF5CA8")
+        remainingPercent <= 30 -> Color.parseColor("#FF7A00")
+        else -> Color.parseColor("#00BE96")
     }
 
     /**
-     * HUD panel background: chamfered (cut) corners, neon pink border,
-     * white corner ticks — the robotic panel look of theme E.
-     * [gradient] fills with the hot-pink gradient instead of [fill];
-     * [topStrip] adds the gradient strip along the top edge (hero).
+     * Card background, theme H: white rounded card, thin grey outline.
+     * [gradient] fills with the magenta gradient (primary buttons);
+     * [topStrip] kept for call-site compatibility, draws the gradient
+     * strip along the top edge. No corner ticks, no chamfers.
      */
     fun hudDrawable(
         fill: Int = card,
-        stroke: Int = accent,
+        stroke: Int = line,
         gradient: Boolean = false,
         topStrip: Boolean = false
     ): Drawable = object : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private fun path(b: android.graphics.Rect): Path {
-            val c = dp(14).toFloat()
-            return Path().apply {
-                moveTo(b.left + c, b.top.toFloat())
-                lineTo(b.right.toFloat(), b.top.toFloat())
-                lineTo(b.right.toFloat(), b.bottom - c)
-                lineTo(b.right - c, b.bottom.toFloat())
-                lineTo(b.left.toFloat(), b.bottom.toFloat())
-                lineTo(b.left.toFloat(), b.top + c)
-                close()
-            }
-        }
         override fun draw(canvas: Canvas) {
             val b = bounds
-            val p = path(b)
+            val r = dp(20).toFloat()
+            val rect = RectF(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat())
             if (gradient) {
                 paint.shader = LinearGradient(
                     b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.top.toFloat(),
-                    heroStart, heroEnd, Shader.TileMode.CLAMP
+                    accent, Color.parseColor("#B537F2"), Shader.TileMode.CLAMP
                 )
             } else {
                 paint.shader = null
                 paint.color = fill
             }
             paint.style = Paint.Style.FILL
-            canvas.drawPath(p, paint)
+            canvas.drawRoundRect(rect, r, r, paint)
             paint.shader = null
             if (topStrip) {
                 canvas.save()
-                canvas.clipPath(p)
-                paint.shader = LinearGradient(
-                    b.left.toFloat(), 0f, b.right.toFloat(), 0f,
-                    heroStart, heroEnd, Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(
-                    b.left.toFloat(), b.top.toFloat(),
-                    b.right.toFloat(), b.top + dp(5).toFloat(), paint
-                )
-                paint.shader = null
+                val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
+                canvas.clipPath(clip)
+                paint.color = accent
+                canvas.drawRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.top + dp(5).toFloat(), paint)
                 canvas.restore()
             }
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1).toFloat() * 1.5f
-            paint.color = stroke
-            canvas.drawPath(p, paint)
-            // White corner ticks.
-            paint.color = Color.WHITE
-            paint.strokeWidth = dp(2).toFloat()
-            val t = dp(11).toFloat()
-            val l = b.left.toFloat(); val tp = b.top.toFloat()
-            val r = b.right.toFloat(); val bt = b.bottom.toFloat()
-            canvas.drawLine(l, tp + t, l, tp, paint); canvas.drawLine(l, tp, l + t, tp, paint)
-            canvas.drawLine(r - t, tp, r, tp, paint); canvas.drawLine(r, tp, r, tp + t, paint)
-            canvas.drawLine(l, bt - t, l, bt, paint); canvas.drawLine(l, bt, l + t, bt, paint)
-            canvas.drawLine(r - t, bt, r, bt, paint); canvas.drawLine(r, bt - t, r, bt, paint)
-            paint.style = Paint.Style.FILL
+            if (!gradient) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(1).toFloat()
+                paint.color = stroke
+                val inset = paint.strokeWidth / 2
+                canvas.drawRoundRect(
+                    RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset),
+                    r, r, paint
+                )
+                paint.style = Paint.Style.FILL
+            }
         }
         override fun setAlpha(alpha: Int) {}
         override fun setColorFilter(colorFilter: ColorFilter?) {}
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    /** Chamfered neon-gradient background for primary buttons/chips. */
+    /** Pink-to-purple gradient background for primary buttons/chips. */
     fun gradientRounded(radiusDp: Int = 12): Drawable = hudDrawable(gradient = true)
 
-    /** Black background with a faint pink grid and ambient corner glow. */
+    /** Plain clean background (theme H). */
     fun gridDrawable(): Drawable = object : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun draw(canvas: Canvas) {
-            val b = bounds
-            paint.shader = null
             paint.color = bg
-            canvas.drawRect(b, paint)
-            paint.shader = RadialGradient(
-                b.right.toFloat(), b.top.toFloat(), dp(340).toFloat(),
-                Color.argb(46, 255, 0, 128), Color.TRANSPARENT, Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(b, paint)
-            paint.shader = RadialGradient(
-                b.left.toFloat(), b.bottom.toFloat(), dp(300).toFloat(),
-                Color.argb(34, 255, 46, 136), Color.TRANSPARENT, Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(b, paint)
-            paint.shader = null
-            paint.color = Color.argb(20, 255, 46, 136)
-            paint.strokeWidth = 1f
-            val step = dp(24).toFloat()
-            var x = b.left + step
-            while (x < b.right) { canvas.drawLine(x, b.top.toFloat(), x, b.bottom.toFloat(), paint); x += step }
-            var y = b.top + step
-            while (y < b.bottom) { canvas.drawLine(b.left.toFloat(), y, b.right.toFloat(), y, paint); y += step }
+            canvas.drawRect(bounds, paint)
         }
         override fun setAlpha(alpha: Int) {}
         override fun setColorFilter(colorFilter: ColorFilter?) {}
         override fun getOpacity(): Int = PixelFormat.OPAQUE
     }
 
-    /** Hexagon tile background with neon border (theme E icons). */
-    fun hexDrawable(fill: Int): Drawable = object : Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun draw(canvas: Canvas) {
-            val b = bounds
-            val cx = b.exactCenterX(); val cy = b.exactCenterY()
-            val r = minOf(b.width(), b.height()) / 2f - dp(1)
-            val p = Path()
-            for (i in 0 until 6) {
-                val a = Math.toRadians(60.0 * i - 30.0)
-                val px = cx + r * Math.cos(a).toFloat()
-                val py = cy + r * Math.sin(a).toFloat()
-                if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
-            }
-            p.close()
-            paint.style = Paint.Style.FILL
-            paint.color = fill
-            canvas.drawPath(p, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1).toFloat() * 1.5f
-            paint.color = accent
-            canvas.drawPath(p, paint)
-            paint.style = Paint.Style.FILL
-        }
-        override fun setAlpha(alpha: Int) {}
-        override fun setColorFilter(colorFilter: ColorFilter?) {}
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    /** Circular tile background (theme H menu icons). */
+    fun hexDrawable(fill: Int): Drawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(fill)
     }
 
-    /** Monospace HUD micro-label, e.g. "// ACCOUNTS". */
-    fun monoLabel(s: String, size: Float = 12f, color: Int = accent2): TextView =
+    /** Section label, theme H: bold dark text, no monospace. */
+    fun monoLabel(s: String, size: Float = 12f, color: Int = text): TextView =
         TextView(activity).apply {
-            text = s; textSize = size; setTextColor(color)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            letterSpacing = 0.08f
+            text = s.removePrefix("// ").lowercase().replaceFirstChar { it.uppercase() }
+            textSize = size + 3f; setTextColor(color)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
     /** "5 min ago", "2 hr ago", "yesterday" — Android mirror of iOS
@@ -276,7 +213,7 @@ class Ui(val activity: Activity) {
             orientation = LinearLayout.VERTICAL
             background = hudDrawable()
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            elevation = 0f
+            elevation = dp(2).toFloat()
             addView(content)
             if (onClick != null) { isClickable = true; setOnClickListener { onClick() } }
         }
@@ -334,7 +271,7 @@ class Ui(val activity: Activity) {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(try { Color.parseColor(colorHex) } catch (e: Exception) { accent })
-            setStroke(dp(2), accent2)
+            setStroke(dp(2), Color.WHITE)
         }
         layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
     }
@@ -355,32 +292,25 @@ class Ui(val activity: Activity) {
         return scroll(col)
     }
 
-    /** Quota bar: segmented robot-battery blocks, neon pink. */
+    /** Quota bar: smooth rounded track with a pink fill. */
     fun quotaBar(remainingPercent: Int): View = object : View(activity) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(canvas: Canvas) {
-            val segments = 16
-            val gap = dp(3).toFloat()
-            val segW = (width - gap * (segments - 1)) / segments
-            val skew = dp(3).toFloat()
-            val lit = (remainingPercent.coerceIn(0, 100) * segments + 99) / 100
-            for (i in 0 until segments) {
-                val x = i * (segW + gap)
-                paint.color = if (i < lit) accent else line
-                val p = Path().apply {
-                    moveTo(x + skew, 0f)
-                    lineTo(x + segW + skew, 0f)
-                    lineTo(x + segW, height.toFloat())
-                    lineTo(x, height.toFloat())
-                    close()
-                }
-                canvas.drawPath(p, paint)
+            val r = height / 2f
+            paint.color = Color.parseColor("#FFE0EE")
+            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, paint)
+            val w = width * remainingPercent.coerceIn(0, 100) / 100f
+            if (w > 0) {
+                paint.shader = LinearGradient(0f, 0f, width.toFloat(), 0f,
+                    accent, accent2, Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(RectF(0f, 0f, w, height.toFloat()), r, r, paint)
+                paint.shader = null
             }
         }
-    }.apply { layoutParams = LinearLayout.LayoutParams(match, dp(9)) }
+    }.apply { layoutParams = LinearLayout.LayoutParams(match, dp(8)) }
 
-    /** Hero panel: black HUD card, neon border, gradient top strip. */
-    fun heroDrawable(): Drawable = hudDrawable(topStrip = true)
+    /** Hero panel: pink-to-purple gradient card, white text. */
+    fun heroDrawable(): Drawable = hudDrawable(gradient = true)
 
     /** White label for use on the hero gradient (alpha 217 = iOS white 85%). */
     fun whiteLabel(s: String, size: Float = 15f, alpha: Int = 255, bold: Boolean = false): TextView =
@@ -412,8 +342,8 @@ class Ui(val activity: Activity) {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(Color.argb(40, 255, 46, 136))
-                setStroke(dp(1), accent)
+            setColor(Color.argb(56, 255, 255, 255))
+                setStroke(dp(1), Color.argb(140, 255, 255, 255))
             cornerRadius = dp(20).toFloat()
         }
         setPadding(dp(12), dp(7), dp(12), dp(7))
@@ -427,23 +357,23 @@ class Ui(val activity: Activity) {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.argb(40, 255, 46, 136))
-                setStroke(dp(1), accent)
+            setColor(Color.argb(56, 255, 255, 255))
+                setStroke(dp(1), Color.argb(140, 255, 255, 255))
         }
         layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
     }
 
-    /** Hexagon tile with neon border — theme E icon. */
+    /** Light-pink circle tile — theme H menu icon. */
     fun gradientTile(glyph: String, sizeDp: Int = 52, glyphSize: Float = 22f, radiusDp: Int = 15): TextView =
         TextView(activity).apply {
             text = glyph; gravity = Gravity.CENTER
-            setTextColor(Color.WHITE); textSize = glyphSize
+            setTextColor(accent); textSize = glyphSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            background = hexDrawable(Color.parseColor("#2A051A"))
+            background = hexDrawable(Color.parseColor("#FFF0F8"))
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         }
 
-    /** Hexagon tile with one solid color and neon border. */
+    /** Circle tile with one solid color. */
     fun colorTile(glyph: String, colorHex: String, sizeDp: Int = 36, glyphSize: Float = 18f, radiusDp: Int = 9): TextView =
         TextView(activity).apply {
             text = glyph; gravity = Gravity.CENTER
@@ -457,12 +387,11 @@ class Ui(val activity: Activity) {
     /** Small grey capsule with the count in it, like the "Accounts (N)" badge on iOS. */
     fun countPill(s: String): TextView = TextView(activity).apply {
         text = s; textSize = 12f; gravity = Gravity.CENTER
-        setTextColor(accent2)
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        setTextColor(accent)
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(Color.parseColor("#2A051A"))
-            setStroke(dp(1), accent)
+            setColor(Color.parseColor("#FFF0F8"))
             cornerRadius = dp(12).toFloat()
         }
         setPadding(dp(8), dp(3), dp(8), dp(3))
@@ -471,7 +400,7 @@ class Ui(val activity: Activity) {
     /** Borderless accent text button, like iOS "Manage". */
     fun textButton(s: String, onClick: () -> Unit): TextView = TextView(activity).apply {
         text = s; textSize = 15f
-        setTextColor(accent2)
+        setTextColor(accent)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         setPadding(dp(4), dp(4), dp(4), dp(4))
         isClickable = true; setOnClickListener { onClick() }
@@ -484,6 +413,59 @@ class Ui(val activity: Activity) {
 
     /** The white 25% divider inside the hero card on iOS. */
     fun dividerWhite(): View = hairline(Color.argb(64, 255, 255, 255))
+
+    /** Magenta header band, theme H: gradient, rounded bottom corners. */
+    fun magentaBand(): Drawable = object : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            paint.shader = LinearGradient(
+                b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(),
+                heroStart, heroEnd, Shader.TileMode.CLAMP
+            )
+            val r = dp(28).toFloat()
+            val rect = RectF(b.left.toFloat(), b.top - r, b.right.toFloat(), b.bottom.toFloat())
+            canvas.drawRoundRect(rect, r, r, paint)
+            paint.shader = null
+            // Soft white glow top-right, like the reference app.
+            paint.shader = RadialGradient(
+                b.right.toFloat(), b.top.toFloat(), dp(220).toFloat(),
+                Color.argb(52, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(b, paint)
+            paint.shader = null
+        }
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+        override fun getOpacity(): Int = PixelFormat.OPAQUE
+    }
+
+    /** White circle button with a pink glyph — the "+" on the magenta band. */
+    fun whiteCircleButton(glyph: String, sizeDp: Int = 48, onClick: () -> Unit): TextView =
+        TextView(activity).apply {
+            text = glyph; gravity = Gravity.CENTER
+            setTextColor(accent); textSize = 24f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+            isClickable = true; setOnClickListener { onClick() }
+        }
+
+    /** Translucent-white status pill for the magenta band. */
+    fun bandPill(s: String): TextView = TextView(activity).apply {
+        text = s; textSize = 14f
+        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.argb(56, 255, 255, 255))
+            setStroke(dp(1), Color.argb(140, 255, 255, 255))
+            cornerRadius = dp(24).toFloat()
+        }
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+    }
 
     /** Hero-gradient card (iOS summary card): 20dp padding, no stroke. */
     fun heroCard(content: View): LinearLayout = LinearLayout(activity).apply {

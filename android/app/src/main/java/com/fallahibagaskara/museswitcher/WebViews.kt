@@ -123,6 +123,13 @@ class WebViewManager(
     lateinit var quota: QuotaService
     /** Set by MainActivity so muse.ai file uploads can open a picker. */
     var fileChooserHandler: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
+    /**
+     * Set by MainActivity: a page asked to download a file (account
+     * page or group-chat account). Args: view, url, userAgent,
+     * contentDisposition, mimeType, contentLength. Without this a
+     * WebView download tap silently does nothing.
+     */
+    var downloadHandler: ((WebView, String, String?, String?, String?, Long) -> Unit)? = null
     /** Accounts whose WebView must not be evicted (on screen / in a group wave). */
     var protectedIds: () -> Set<String> = { emptySet() }
     var onRendererGone: ((String) -> Unit)? = null
@@ -244,6 +251,9 @@ class WebViewManager(
         }
         view.webViewClient = Client(accountId)
         view.webChromeClient = Chrome(accountId)
+        view.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+            downloadHandler?.invoke(view, url, userAgent, contentDisposition, mimeType, contentLength)
+        }
         return view
     }
 

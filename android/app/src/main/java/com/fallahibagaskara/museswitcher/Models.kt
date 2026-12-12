@@ -233,7 +233,10 @@ data class GroupChatMessage(
     var error: String? = null,
     var stageLabel: String? = null,
     var hopDepth: Int? = null,
-    var autoRouted: Boolean = false
+    var autoRouted: Boolean = false,
+    /** Attachment file names shown on the user message (names only;
+     *  the bytes are sent to each account, never stored here). */
+    var attachments: MutableList<String> = mutableListOf()
 ) {
     fun toJson() = JSONObject().also { o ->
         o.put("id", id); o.put("isUser", isUser)
@@ -246,12 +249,17 @@ data class GroupChatMessage(
         stageLabel?.let { o.put("stageLabel", it) }
         hopDepth?.let { o.put("hopDepth", it) }
         o.put("autoRouted", autoRouted)
+        o.put("attachments", JSONArray(attachments))
     }
     companion object {
         fun fromJson(o: JSONObject): GroupChatMessage {
             val targets = mutableListOf<String>()
             o.optJSONArray("targets")?.let { a ->
                 for (i in 0 until a.length()) targets.add(a.optString(i))
+            }
+            val attachments = mutableListOf<String>()
+            o.optJSONArray("attachments")?.let { a ->
+                for (i in 0 until a.length()) attachments.add(a.optString(i))
             }
             return GroupChatMessage(
                 id = o.optString("id").ifEmpty { newId() },
@@ -266,7 +274,8 @@ data class GroupChatMessage(
                 error = o.optString("error").ifEmpty { null },
                 stageLabel = o.optString("stageLabel").ifEmpty { null },
                 hopDepth = if (o.has("hopDepth")) o.optInt("hopDepth") else null,
-                autoRouted = o.optBoolean("autoRouted")
+                autoRouted = o.optBoolean("autoRouted"),
+                attachments = attachments
             )
         }
     }

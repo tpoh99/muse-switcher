@@ -48,6 +48,8 @@ class GroupEngine(
     var onMountChanged: (() -> Unit)? = null
 
     private var batchId: String? = null
+    /** Attachment for the running round (bytes in memory only). */
+    private var batchAttachment: GroupAttachment? = null
     private var batchGroupId: String? = null
     private var batchJob: Job? = null
     private val batchMessageIds = mutableSetOf<String>()
@@ -75,9 +77,13 @@ class GroupEngine(
     // ---- Public API ----
 
     /** Returns null when the round started, else an English refusal. */
-    fun send(groupId: String, text: String, chipTargetIds: List<String>, autoClaude: Boolean): String? {
+    fun send(
+        groupId: String, text: String, chipTargetIds: List<String>, autoClaude: Boolean,
+        attachment: GroupAttachment? = null
+    ): String? {
         if (isRunning) return "Another group chat round is still running. Wait for it to finish, or cancel it first."
-        if (text.trim().isEmpty()) return "The message is empty."
+        if (text.trim().isEmpty() && attachment == null) return "The message is empty."
+        val effectiveText = text.ifBlank { "Lihat lampiran ini ya." }
         val group = store.group(groupId) ?: return "This group no longer exists."
         val eligible = eligibleMembers(group)
         if (eligible.isEmpty()) return "This group has no members whose accounts still exist."
@@ -104,7 +110,8 @@ class GroupEngine(
 
         val now = System.currentTimeMillis()
         group.messages.add(GroupChatMessage(
-            isUser = true, senderName = "Me", content = text, date = now,
+            isUser = true, senderName = "Me", content = effectiveText, date = now,
+            attachments = attachment?.let { mutableListOf(it.name) } ?: mutableListOf(),
             status = GroupChatStatus.DONE,
             targets = dispatch.map { it.first.account.id }.toMutableList()
         ))
@@ -132,15 +139,16 @@ class GroupEngine(
         }
         store.saveGroups()
         val mode = group.workflowMode
+        batchAttachment = attachment
         launch(groupId, jobs.map { it.messageId }.toSet()) { id ->
             when {
                 mode == GroupWorkflowMode.REVIEW && jobs.size >= 2 ->
-                    runReview(id, groupId, jobs, text)
+                    runReview(id, groupId, jobs, effectiveText)
                 mode == GroupWorkflowMode.A2A_RELAY -> {
                     val visited = jobs.map { it.accountId }.toSet()
-                    runConcurrently(jobs) { job -> runA2a(id, groupId, job, text, 0, visited) }
+                    runConcurrently(jobs) { job -> runA2a(id, groupId, job, effectiveText, 0, visited) }
                 }
-                else -> runConcurrently(jobs) { job -> runJob(id, groupId, job, text, null, null) }
+                else -> runConcurrently(jobs) { job -> runJob(id, groupId, job, effectiveText, null, null) }
             }
         }
         return null
@@ -220,7 +228,7 @@ class GroupEngine(
                 webViews.quota.refresh(accountId, view, force = true)
             }
         }
-        batchJob = null; batchGroupId = null
+        batchJob = null; batchGroupId = null; batchAttachment = null
         batchMessageIds.clear(); sentMessageIds.clear(); sentAccountIds.clear()
         webViewsByAccount.clear(); pageJobs.clear(); activeAccountIds.clear()
         mountedWebViews.clear(); progressByMessage.clear()
@@ -537,6 +545,43 @@ class GroupEngine(
         val jobId = "job_" + UUID.randomUUID().toString().take(8)
         pageJobs[jobId] = view to jobId
         val sendJs = webViews.scripts.groupSend(jobId, prompt)
+
+        // Attachment first: hand the file to the composer and verify
+        // its name appears in the page before any prompt is sent, so
+        // text never goes out without the file it refers to. Review /
+        // A2A follow-up turns reuse the same batch attachment only on
+        // the first turn per account (sentAccountIds tracks that).
+        val attachment = batchAttachment
+        if (attachment != null && accountId !in sentAccountIds) {
+            progressByMessage[messageId] = "Melampirkan ${attachment.name}…"
+            onUpdate()
+            val attachResult = view.evalJson(
+                webViews.scripts.groupAttach(attachment.name, attachment.mimeType, attachment.base64)
+            )
+            if (!alive(id)) return Outcome.Cancelled
+            if (attachResult?.optBoolean("ok") != true) {
+                progressByMessage.remove(messageId)
+                return fail(GroupChatStatus.FAILED,
+                    "Lampiran ${attachment.name} tidak bisa ditempel ke chat akun ini" +
+                        (attachResult?.optString("error")?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") +
+                        ". Pesan tidak dikirim. Coba buka akunnya dan lampirkan manual, atau kirim tanpa lampiran.")
+            }
+            var seen = false
+            for (i in 0 until 12) {
+                delay(500)
+                if (!alive(id)) return Outcome.Cancelled
+                if (view.evalJson(webViews.scripts.pageContains(attachment.name))
+                        ?.optBoolean("found") == true
+                ) { seen = true; break }
+            }
+            progressByMessage.remove(messageId)
+            if (!seen) {
+                return fail(GroupChatStatus.FAILED,
+                    "Lampiran ${attachment.name} sudah ditempel tapi tidak terlihat di chat akun ini, " +
+                        "jadi pesan tidak dikirim supaya tidak terkirim tanpa file. " +
+                        "Buka akunnya untuk memeriksa, atau kirim tanpa lampiran.")
+            }
+        }
 
         var outcome = attemptSend(id, view, sendJs, jobId, 10)
         if (outcome is SendOutcome.NoComposer && alive(id)) {
