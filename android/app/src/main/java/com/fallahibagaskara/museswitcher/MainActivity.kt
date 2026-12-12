@@ -6,8 +6,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -30,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,6 +51,8 @@ class MainActivity : Activity() {
     private lateinit var store: AppStore
     private lateinit var webViews: WebViewManager
     private lateinit var engine: GroupEngine
+    private lateinit var proxyManager: ProxyManager
+    private var proxyTestResult: String? = null
 
     private lateinit var webLayer: FrameLayout
     private lateinit var uiLayer: FrameLayout
@@ -56,6 +61,7 @@ class MainActivity : Activity() {
         object Dashboard : Screen()
         object AddAccount : Screen()
         object Manage : Screen()
+        object Proxy : Screen()
         object Tutorial : Screen()
         object Groups : Screen()
         data class Account(val id: String) : Screen()
@@ -100,6 +106,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         ui = Ui(this)
         store = AppStore(this)
+        // Apply the built-in proxy before any account page can load. If it
+        // is switched on but cannot be applied, account pages stay blocked
+        // (fail-closed) instead of leaking the real IP.
+        proxyManager = ProxyManager(this)
+        proxyManager.apply { ok, message ->
+            if (!ok) alert("Proxy belum aktif", message)
+        }
 
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             setContentView(blockingScreen())
@@ -163,6 +176,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::proxyManager.isInitialized) proxyManager.shutdown()
         scope.cancel()
         super.onDestroy()
     }
@@ -182,6 +196,7 @@ class MainActivity : Activity() {
             is Screen.GroupSettings ->
                 if (s.groupId != null) show(Screen.Thread(s.groupId)) else show(Screen.Groups)
             Screen.Tutorial -> show(Screen.AddAccount)
+            Screen.Proxy -> show(Screen.Dashboard)
             else -> show(Screen.Dashboard)
         }
     }
@@ -245,6 +260,7 @@ class MainActivity : Activity() {
             Screen.Dashboard -> dashboardScreen()
             Screen.AddAccount -> addAccountScreen()
             Screen.Manage -> manageScreen()
+            Screen.Proxy -> proxyScreen()
             Screen.Tutorial -> tutorialScreen()
             Screen.Groups -> groupsScreen()
             is Screen.Account -> accountScreen(s.id)
@@ -525,6 +541,24 @@ class MainActivity : Activity() {
             }
         }
 
+        // ---- Built-in proxy (tpoh99 fork) ----
+        col.addView(ui.spacer(12))
+        col.addView(ui.label("Proxy wilayah", 17f, ui.text, true))
+        col.addView(ui.spacer(12))
+        val pxInner = ui.row()
+        pxInner.addView(ui.colorTile("🌐", if (proxyManager.settings.enabled) "#22C55E" else "#6B7186", 36, 18f, 9))
+        val pxCol = ui.column()
+        pxCol.addView(ui.label(
+            if (proxyManager.settings.enabled) "Proxy aktif" else "Proxy mati", 15f, ui.text, true))
+        pxCol.addView(ui.mutedLabel(proxyManager.statusText, 12f))
+        pxInner.addView(pxCol, ui.lp(0, weight = 1f, start = 12))
+        pxInner.addView(ui.label("›", 22f, ui.muted))
+        col.addView(ui.cardView(pxInner) { show(Screen.Proxy) })
+        col.addView(ui.spacer(8))
+        col.addView(ui.mutedLabel(
+            "Login Muse lewat IP negara lain (mis. Singapore/Jepang) pakai proxy milikmu sendiri, " +
+                "tanpa aplikasi VPN terpisah. Ketuk untuk mengatur dan tes IP.", 12f))
+
         // ---- Backup (iOS DashboardView.backupSection; Android's dialog covers export + import) ----
         col.addView(ui.spacer(12))
         col.addView(ui.label("Backup", 17f, ui.text, true))
@@ -543,7 +577,7 @@ class MainActivity : Activity() {
                 "so you can move accounts between devices.", 12f))
 
         col.addView(ui.spacer(12))
-        col.addView(ui.mutedLabel("Muse Switcher 1.7.5 · Android", 11f))
+        col.addView(ui.mutedLabel("Muse Switcher 1.7.6 · Android · Proxy edition (fork tpoh99)", 11f))
         val page = ui.column(col)
         page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(32))
         return ui.scroll(page)
@@ -564,6 +598,7 @@ class MainActivity : Activity() {
 
     private fun accountScreen(id: String): View {
         val acc = store.account(id) ?: return dashboardScreen()
+        proxyManager.gateError()?.let { return proxyBlockedScreen(it) }
         acc.lastOpenedAt = System.currentTimeMillis(); store.saveAccounts()
         val view = webViews.webView(acc)
         (view.parent as? ViewGroup)?.removeView(view)
@@ -638,6 +673,9 @@ class MainActivity : Activity() {
         col.addView(ui.mutedLabel("After creating the account, muse.ai opens in its own isolated view. Sign in once — your session is saved automatically."))
         col.addView(ui.spacer(10))
         col.addView(ui.button("Create and sign in", primary = true) {
+            proxyManager.gateError()?.let {
+                alert("Proxy belum aktif", it); show(Screen.Proxy); return@button
+            }
             val n = named() ?: return@button
             val acc = MuseAccount(
                 name = n, email = emailInput.text.toString().trim().ifEmpty { null },
@@ -693,6 +731,179 @@ class MainActivity : Activity() {
                 else "\n\nOpening the account now.")
             if (report.accepted > 0) show(Screen.Account(acc.id)) else show(Screen.Dashboard)
         }
+    }
+
+
+    // ---- Built-in proxy (tpoh99 fork) ----
+
+    private fun proxyBlockedScreen(message: String): View {
+        val col = ui.column()
+        col.addView(header("Proxy belum aktif") { show(Screen.Dashboard) })
+        col.addView(ui.spacer(16))
+        col.addView(ui.label(
+            "Halaman akun sengaja tidak dibuka supaya IP asli tidak bocor dan akun tidak kena batas wilayah.", 15f))
+        col.addView(ui.spacer(10))
+        col.addView(ui.cardView(ui.mutedLabel(message, 14f)))
+        col.addView(ui.spacer(16))
+        col.addView(ui.button("Atur proxy", primary = true) { show(Screen.Proxy) })
+        col.addView(ui.spacer(10))
+        col.addView(ui.button("Kembali ke dashboard") { show(Screen.Dashboard) })
+        val page = ui.column(col)
+        page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(32))
+        return ui.scroll(page)
+    }
+
+    private fun proxyScreen(): View {
+        val saved = proxyManager.settings
+        var selectedType = saved.type
+
+        val pasteInput = ui.input("Tempel endpoint: host:port:username:password")
+        pasteInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val hostInput = ui.input("Host, mis. gate.ghostproxies.net", saved.host)
+        hostInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val portInput = ui.input("Port, mis. 8080", saved.port.toString())
+        portInput.inputType = InputType.TYPE_CLASS_NUMBER
+        val userInput = ui.input("Username proxy", saved.username)
+        userInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val passInput = ui.input("Password proxy", saved.password)
+        passInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val enabledCheck = ui.check("Nyalakan proxy untuk semua akun", saved.enabled)
+        val resultLabel = ui.mutedLabel(proxyTestResult ?: "Belum dites. Tes IP dulu sebelum login.", 14f)
+
+        val httpChip = ui.chip("HTTP", selectedType == ProxyType.HTTP) { }
+        val socksChip = ui.chip("SOCKS5", selectedType == ProxyType.SOCKS5) { }
+        fun styleChips() {
+            httpChip.background = if (selectedType == ProxyType.HTTP) ui.rounded(ui.accent, 20) else ui.rounded(ui.card, 20, ui.line)
+            httpChip.setTextColor(if (selectedType == ProxyType.HTTP) Color.WHITE else ui.text)
+            socksChip.background = if (selectedType == ProxyType.SOCKS5) ui.rounded(ui.accent, 20) else ui.rounded(ui.card, 20, ui.line)
+            socksChip.setTextColor(if (selectedType == ProxyType.SOCKS5) Color.WHITE else ui.text)
+        }
+        httpChip.setOnClickListener { selectedType = ProxyType.HTTP; styleChips() }
+        socksChip.setOnClickListener { selectedType = ProxyType.SOCKS5; styleChips() }
+
+        fun readSettings(enabled: Boolean): ProxySettings? {
+            val port = portInput.text.toString().trim().toIntOrNull()
+            if (port == null) { toast("Port harus angka, mis. 8080."); return null }
+            return ProxySettings(
+                enabled = enabled, type = selectedType,
+                host = hostInput.text.toString().trim(), port = port,
+                username = userInput.text.toString().trim(),
+                password = passInput.text.toString()
+            )
+        }
+
+        fun applySettings(newSettings: ProxySettings) {
+            if (engine.isRunning) {
+                alert("Group chat sedang jalan",
+                    "Tunggu ronde group chat selesai atau batalkan dulu, baru ubah proxy. Mengganti jalur koneksi di tengah ronde bisa memutus jawaban yang sedang berjalan.")
+                return
+            }
+            // Kill pooled connections from the old route before switching.
+            webViews.destroyAll()
+            proxyManager.save(newSettings)
+            proxyManager.apply { ok, message ->
+                if (ok) toast(message) else alert("Proxy belum aktif", message)
+                show(Screen.Proxy)
+            }
+        }
+
+        val col = ui.column()
+        col.addView(header("Proxy wilayah") { show(Screen.Dashboard) })
+        col.addView(ui.spacer(12))
+        col.addView(ui.mutedLabel(
+            "Pakai proxy milikmu sendiri (mis. Ghost Proxies) supaya login Muse terlihat dari negara lain — " +
+                "pilih server Singapore, Jepang, atau Amerika. Tidak perlu aplikasi VPN terpisah. " +
+                "Proxy berlaku untuk semua akun di app ini."))
+        col.addView(ui.spacer(14))
+        col.addView(ui.cardView(ui.column(
+            ui.label("Status", 15f, ui.text, true),
+            ui.spacer(4),
+            ui.mutedLabel(proxyManager.statusText, 14f)
+        )))
+        col.addView(ui.spacer(18))
+
+        col.addView(ui.label("Tempel endpoint (paling gampang)", 16f, ui.text, true))
+        col.addView(ui.spacer(6))
+        col.addView(ui.mutedLabel(
+            "Format yang diterima: host:port:username:password, username:password@host:port, " +
+                "atau socks5://username:password@host:port."))
+        col.addView(ui.spacer(10))
+        col.addView(pasteInput)
+        col.addView(ui.spacer(10))
+        col.addView(ui.button("Isi kolom dari tempelan") {
+            val parsed = ProxySettings.parseEndpoint(pasteInput.text.toString(), selectedType)
+            if (parsed == null) {
+                alert("Endpoint tidak terbaca",
+                    "Tempelannya belum sesuai format. Contoh: gate.ghostproxies.net:8080:usernameku:passwordku")
+                return@button
+            }
+            selectedType = parsed.type; styleChips()
+            hostInput.setText(parsed.host)
+            portInput.setText(parsed.port.toString())
+            userInput.setText(parsed.username)
+            passInput.setText(parsed.password)
+            enabledCheck.isChecked = true
+            toast("Kolom terisi. Tes IP dulu, lalu Simpan & nyalakan.")
+        })
+        col.addView(ui.spacer(20))
+
+        col.addView(ui.label("Atau isi manual", 16f, ui.text, true))
+        col.addView(ui.spacer(10))
+        val typeRow = ui.row()
+        typeRow.addView(httpChip, ui.lp(ui.wrap, end = 8))
+        typeRow.addView(socksChip, ui.lp(ui.wrap))
+        col.addView(typeRow)
+        col.addView(ui.spacer(10))
+        col.addView(hostInput); col.addView(ui.spacer(10))
+        col.addView(portInput); col.addView(ui.spacer(10))
+        col.addView(userInput); col.addView(ui.spacer(10))
+        col.addView(passInput); col.addView(ui.spacer(10))
+        col.addView(enabledCheck)
+        col.addView(ui.spacer(16))
+
+        col.addView(ui.button("Tes IP keluar") {
+            val candidate = readSettings(enabled = true) ?: return@button
+            candidate.validationError()?.let { alert("Pengaturan belum lengkap", it); return@button }
+            resultLabel.text = "Mengetes lewat proxy…"
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { proxyManager.testIpBlocking(candidate) }
+                proxyTestResult = result.describe()
+                resultLabel.text = proxyTestResult
+            }
+        })
+        col.addView(ui.spacer(8))
+        col.addView(resultLabel)
+        col.addView(ui.spacer(16))
+
+        col.addView(ui.button("Simpan & terapkan", primary = true) {
+            val candidate = readSettings(enabledCheck.isChecked) ?: return@button
+            if (candidate.enabled) {
+                candidate.validationError()?.let { alert("Pengaturan belum lengkap", it); return@button }
+            }
+            applySettings(candidate)
+        })
+        col.addView(ui.spacer(10))
+        val offRow = ui.row()
+        offRow.addView(ui.button("Matikan proxy") {
+            val candidate = readSettings(enabled = false) ?: return@button
+            applySettings(candidate)
+        }, ui.lp(0, weight = 1f, end = 8))
+        offRow.addView(ui.button("Hapus pengaturan", dangerBtn = true) {
+            confirm("Hapus pengaturan proxy?",
+                "Host, username, dan password proxy dihapus dari HP ini dan proxy dimatikan. Akun Muse tidak terpengaruh.",
+                "Hapus") { applySettings(ProxySettings()) }
+        }, ui.lp(0, weight = 1f))
+        col.addView(offRow)
+        col.addView(ui.spacer(18))
+        col.addView(ui.mutedLabel(
+            "Catatan: kalau proxy menyala tapi gagal, halaman akun tidak dibuka lewat IP asli (fail-closed). " +
+                "Password proxy tersimpan di penyimpanan privat app ini. IP negara lain membantu login, tapi akun yang " +
+                "sudah terlanjur kena daftar tunggu/flag atau proxy yang terdeteksi VPN tetap bisa ditolak Muse — " +
+                "tes pakai akun cadangan dulu.", 12f))
+
+        val page = ui.column(col)
+        page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(32))
+        return ui.scroll(page)
     }
 
     // ---- Manage: rename, reorder, multi-select delete ----

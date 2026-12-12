@@ -167,6 +167,16 @@ class WebViewManager(
     fun existing(accountId: String): WebView? = webViews[accountId]
     fun liveIds(): List<String> = webViews.keys.toList()
 
+    /**
+     * Destroys every live WebView (profiles/logins untouched). Used when
+     * the built-in proxy is switched on/off/changed: pooled Chromium
+     * connections from before the change could otherwise keep using the
+     * old route and leak the real IP or bypass the new proxy.
+     */
+    fun destroyAll() {
+        liveIds().forEach { discard(it) }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun webView(account: MuseAccount): WebView {
         webViews[account.id]?.let {
