@@ -419,7 +419,15 @@ class MainActivity : Activity() {
         val col = ui.column()
         // iOS navigation title + "+" toolbar button.
         val titleRow = ui.row()
-        titleRow.addView(ui.title("Muse Switcher", 27f), ui.lp(0, weight = 1f))
+        titleRow.addView(ui.gradientTile("M", 46, 22f))
+        val titleCol = ui.column()
+        titleCol.addView(ui.title("MUSE SWITCHER", 22f))
+        titleCol.addView(ui.monoLabel("// PROXY EDITION", 11f))
+        titleRow.addView(titleCol, ui.lp(0, weight = 1f, start = 12))
+        titleRow.addView(ui.monoLabel(
+            if (proxyManager.settings.enabled) "● ON" else "○ OFF", 12f,
+            if (proxyManager.settings.enabled) ui.accent else ui.muted
+        ), ui.lp(ui.wrap, end = 10))
         titleRow.addView(ui.button("+", primary = true) { show(Screen.AddAccount) }, ui.lp(ui.wrap))
         col.addView(titleRow)
         col.addView(ui.spacer(16))
@@ -449,7 +457,9 @@ class MainActivity : Activity() {
             val heroInner = ui.column()
             val headRow = ui.row()
             val headCol = ui.column()
-            headCol.addView(ui.whiteLabel(if (n == 1) "1 account" else "$n accounts", 20f, bold = true))
+            headCol.addView(ui.monoLabel("SYS.STATUS", 11f))
+            headCol.addView(ui.spacer(4))
+            headCol.addView(ui.whiteLabel(if (n == 1) "1 ACCOUNT" else "$n ACCOUNTS", 22f, bold = true))
             headCol.addView(ui.spacer(2))
             val loggedIn = store.accounts.count { it.cookies.isNotEmpty() }
             val checked = store.accounts.count { store.quota[it.id] != null }
@@ -497,13 +507,13 @@ class MainActivity : Activity() {
             gcCol.addView(ui.spacer(2))
             gcCol.addView(ui.mutedLabel("Your groups, with @mentions, roles, review and A2A relay.", 15f))
             gcInner.addView(gcCol, ui.lp(0, weight = 1f, start = 14))
-            gcInner.addView(ui.label("›", 22f, ui.muted))
+            gcInner.addView(ui.label("›", 22f, ui.accent))
             col.addView(ui.cardView(gcInner) { show(Screen.Groups) })
             col.addView(ui.spacer(24))
 
             // ---- Accounts header (iOS DashboardView.accountsSection) ----
             val accHead = ui.row()
-            accHead.addView(ui.label("Accounts", 17f, ui.text, true))
+            accHead.addView(ui.monoLabel("// ACCOUNTS", 14f))
             accHead.addView(ui.countPill("$n"), ui.lp(ui.wrap, start = 8))
             // Height must be an explicit 0, never WRAP_CONTENT: spacer() is a
             // plain View, and a plain View measured AT_MOST takes the whole
@@ -531,7 +541,7 @@ class MainActivity : Activity() {
                 if (webViews.quota.isRefreshing(acc.id)) {
                     r.addView(ui.mutedLabel("…", 17f))
                 } else {
-                    r.addView(ui.label("›", 22f, ui.muted))
+                    r.addView(ui.label("›", 22f, ui.accent))
                 }
                 inner.addView(r)
                 inner.addView(ui.spacer(14))
@@ -541,18 +551,18 @@ class MainActivity : Activity() {
             }
         }
 
-        // ---- Built-in proxy (tpoh99 fork) ----
+        // ---- Built-in proxy ----
         col.addView(ui.spacer(12))
-        col.addView(ui.label("Proxy wilayah", 17f, ui.text, true))
+        col.addView(ui.monoLabel("// PROXY WILAYAH", 14f))
         col.addView(ui.spacer(12))
         val pxInner = ui.row()
-        pxInner.addView(ui.colorTile("🌐", if (proxyManager.settings.enabled) "#FF7A00" else "#5B4370", 36, 18f, 9))
+        pxInner.addView(ui.colorTile("🌐", if (proxyManager.settings.enabled) "#FF0080" else "#2A051A", 36, 18f, 9))
         val pxCol = ui.column()
         pxCol.addView(ui.label(
             if (proxyManager.settings.enabled) "Proxy aktif" else "Proxy mati", 15f, ui.text, true))
         pxCol.addView(ui.mutedLabel(proxyManager.statusText, 12f))
         pxInner.addView(pxCol, ui.lp(0, weight = 1f, start = 12))
-        pxInner.addView(ui.label("›", 22f, ui.muted))
+        pxInner.addView(ui.label("›", 22f, ui.accent))
         col.addView(ui.cardView(pxInner) { show(Screen.Proxy) })
         col.addView(ui.spacer(8))
         col.addView(ui.mutedLabel(
@@ -561,7 +571,7 @@ class MainActivity : Activity() {
 
         // ---- Backup (iOS DashboardView.backupSection; Android's dialog covers export + import) ----
         col.addView(ui.spacer(12))
-        col.addView(ui.label("Backup", 17f, ui.text, true))
+        col.addView(ui.monoLabel("// BACKUP", 14f))
         col.addView(ui.spacer(12))
         val bkInner = ui.row()
         bkInner.addView(ui.colorTile("⇪", "#FF2E88", 36, 18f, 9))
@@ -569,7 +579,7 @@ class MainActivity : Activity() {
         bkCol.addView(ui.label("Export / Import backup", 15f, ui.text, true))
         bkCol.addView(ui.mutedLabel("Plain cookies backup (JSON)", 12f))
         bkInner.addView(bkCol, ui.lp(0, weight = 1f, start = 12))
-        bkInner.addView(ui.label("›", 22f, ui.muted))
+        bkInner.addView(ui.label("›", 22f, ui.accent))
         col.addView(ui.cardView(bkInner) { backupMenu() })
         col.addView(ui.spacer(8))
         col.addView(ui.mutedLabel(
@@ -577,7 +587,7 @@ class MainActivity : Activity() {
                 "so you can move accounts between devices.", 12f))
 
         col.addView(ui.spacer(12))
-        col.addView(ui.mutedLabel("Muse Switcher 1.7.7 · Android · Proxy edition (fork tpoh99)", 11f))
+        col.addView(ui.monoLabel("MUSE SWITCHER 1.7.8 · PROXY EDITION", 10f, ui.muted))
         val page = ui.column(col)
         page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(32))
         return ui.scroll(page)
@@ -734,7 +744,7 @@ class MainActivity : Activity() {
     }
 
 
-    // ---- Built-in proxy (tpoh99 fork) ----
+    // ---- Built-in proxy ----
 
     private fun proxyBlockedScreen(message: String): View {
         val col = ui.column()

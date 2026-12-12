@@ -3,7 +3,7 @@ package com.fallahibagaskara.museswitcher
 import java.util.Base64
 
 /**
- * Built-in proxy settings (tpoh99 fork addition).
+ * Built-in proxy settings.
  *
  * The user supplies their own upstream proxy endpoint — for example a
  * residential proxy from Ghost Proxies (host:port:username:password) —

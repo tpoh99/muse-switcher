@@ -15,10 +15,10 @@ import java.util.UUID
  * move between all three apps.
  */
 
-// Fork theme palette: neon pink/orange family, no blue.
+// Theme E palette: neon pink family.
 val accountPalette = listOf(
-    "#FF2E88", "#FF7A00", "#FFC400", "#B537F2",
-    "#FF4D6D", "#F72585", "#FF9E00", "#00D9A6"
+    "#FF0080", "#FF2E88", "#FF5CA8", "#D9046C",
+    "#FF7AB8", "#B537F2", "#FF4D6D", "#8A2BE2"
 )
 
 fun newId(): String = UUID.randomUUID().toString()
