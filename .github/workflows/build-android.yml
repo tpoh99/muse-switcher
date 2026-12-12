@@ -180,9 +180,9 @@ jobs:
             yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           fi
           if [ -x ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.properties ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            ./gradlew assembleRelease --stacktrace
+            ./gradlew testReleaseUnitTest assembleRelease --stacktrace
           else
-            gradle assembleRelease --stacktrace
+            gradle testReleaseUnitTest assembleRelease --stacktrace
           fi
 
       - name: Package APK and checksum
