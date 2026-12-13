@@ -7,6 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -115,6 +117,7 @@ class MainActivity : Activity() {
         private const val REQ_EXPORT_FILE = 42
         private const val REQ_WEB_FILE = 43
         private const val REQ_ATTACH_FILE = 44
+        private const val REQ_AVATAR_FILE = 45
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -510,7 +513,7 @@ class MainActivity : Activity() {
         // Theme H: magenta header band, white body, bottom navigation.
         val root = ui.column()
         root.addView(magentaHeader(
-            "Muse Switcher", "Proxy edition",
+            "Multix", "Semua akun Muse bro, satu tempat",
             if (proxyManager.settings.enabled) "◎  Proxy aktif" else "◎  Proxy mati"
         ) { show(Screen.AddAccount) })
         val col = ui.column()
@@ -614,46 +617,70 @@ class MainActivity : Activity() {
             col.addView(accHead)
             col.addView(ui.spacer(12))
 
-            // One white card, black strip on top (theme H reference).
-            val accCard = ui.column()
-            accCard.background = ui.rounded(Color.WHITE, 20, ui.line)
-            accCard.elevation = ui.dp(2).toFloat()
-            val strip = ui.row()
-            strip.background = ui.rounded(Color.parseColor("#120A16"), 20)
-            strip.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
-            strip.addView(ui.whiteLabel("$n accounts", 16f, bold = true), ui.lp(0, weight = 1f))
-            val attention = store.accounts.count { it.cookies.isEmpty() }
-            strip.addView(ui.whiteLabel(
-                if (attention > 0) "$attention needs attention" else "all logged in",
-                13f, alpha = 220))
-            accCard.addView(strip)
-            store.accounts.forEachIndexed { index, acc ->
-                val inner = ui.column()
-                inner.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-                val r = ui.row()
-                r.addView(ui.avatar(acc.name, acc.colorHex, 52))
-                val names = ui.column()
-                names.addView(ui.label(acc.name, 17f, ui.text, true))
-                names.addView(ui.mutedLabel(
-                    acc.email ?: if (acc.cookies.isNotEmpty()) "Logged in" else "Not logged in", 15f))
-                r.addView(names, ui.lp(0, weight = 1f, start = 12))
-                r.addView(ui.button("Buka", primary = true) { show(Screen.Account(acc.id)) }, ui.lp(ui.wrap))
-                inner.addView(r)
-                inner.addView(ui.spacer(12))
-                inner.addView(quotaRows(acc))
-                inner.isClickable = true
-                inner.setOnClickListener { show(Screen.Account(acc.id)) }
-                accCard.addView(inner)
-                if (index < store.accounts.size - 1) {
-                    val div = ui.hairline(ui.line)
-                    val divWrap = ui.column(div)
-                    divWrap.setPadding(ui.dp(16), 0, ui.dp(16), 0)
-                    accCard.addView(divWrap)
+            // Slot grid (Multix): tap a slot for its detail panel.
+            val slots = store.accounts + listOf<MuseAccount?>(null)
+            var i = 0
+            while (i < slots.size) {
+                val gridRow = ui.row()
+                for (j in 0 until 3) {
+                    val acc = slots.getOrNull(i + j)
+                    if (i + j >= slots.size) {
+                        gridRow.addView(ui.spacer(0), ui.lp(0, weight = 1f, end = if (j < 2) 10 else 0))
+                        continue
+                    }
+                    val slot = ui.column()
+                    slot.gravity = Gravity.CENTER_HORIZONTAL
+                    slot.setPadding(ui.dp(8), ui.dp(16), ui.dp(8), ui.dp(14))
+                    if (acc == null) {
+                        slot.background = ui.rounded(Color.parseColor("#FFF0F7"), 24, ui.accent)
+                        val plus = ui.label("+", 34f, ui.accent, true); plus.gravity = Gravity.CENTER
+                        slot.addView(plus)
+                        val t = ui.label("Tambah", 15f, ui.text, true); t.gravity = Gravity.CENTER
+                        slot.addView(t)
+                        val sub = ui.mutedLabel("Ketuk untuk tambah", 11f); sub.gravity = Gravity.CENTER
+                        slot.addView(sub)
+                        slot.isClickable = true
+                        slot.setOnClickListener { show(Screen.AddAccount) }
+                    } else {
+                        val active = webViews.liveIds().contains(acc.id)
+                        slot.background = ui.rounded(Color.WHITE, 24,
+                            if (active) ui.accent else ui.line)
+                        if (active) {
+                            val badge = ui.label("DIPANTAU", 10f, Color.WHITE, true)
+                            badge.gravity = Gravity.CENTER
+                            badge.background = ui.rounded(ui.accent, 12)
+                            badge.setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2))
+                            slot.addView(badge, ui.lp(ui.wrap))
+                            slot.addView(ui.spacer(6))
+                        }
+                        slot.addView(ui.avatarView(acc.name, acc.colorHex, acc.avatarFile, 56))
+                        slot.addView(ui.spacer(8))
+                        val nm = ui.label(acc.name, 15f, ui.text, true); nm.gravity = Gravity.CENTER
+                        slot.addView(nm)
+                        val st = ui.mutedLabel(
+                            when {
+                                active -> "Aktif sekarang"
+                                acc.cookies.isNotEmpty() -> "Terlogin"
+                                else -> "Belum login"
+                            }, 12f)
+                        st.gravity = Gravity.CENTER
+                        slot.addView(st)
+                        val snap = store.quota[acc.id]
+                        if (snap?.planUsedPercent != null) {
+                            slot.addView(ui.spacer(6))
+                            val q = ui.mutedLabel("Gratis terpakai ${snap.planUsedPercent}%", 11f)
+                            q.gravity = Gravity.CENTER
+                            slot.addView(q)
+                        }
+                        slot.isClickable = true
+                        slot.setOnClickListener { accountDetail(acc) }
+                    }
+                    gridRow.addView(slot, ui.lp(0, weight = 1f, end = if (j < 2) 10 else 0))
                 }
+                col.addView(gridRow)
+                col.addView(ui.spacer(10))
+                i += 3
             }
-            col.addView(accCard)
-            col.addView(ui.spacer(16))
-            col.addView(ui.button("Tambah akun", primary = true) { show(Screen.AddAccount) })
             col.addView(ui.spacer(18))
             // Menu circles, theme H reference style.
             val menuRow = ui.row()
@@ -710,7 +737,7 @@ class MainActivity : Activity() {
                 "so you can move accounts between devices.", 12f))
 
         col.addView(ui.spacer(12))
-        col.addView(ui.mutedLabel("Muse Switcher 1.8.0 · Proxy edition", 11f))
+        col.addView(ui.mutedLabel("Multix 1.9.0", 11f))
         return withBottomNav(ui.scroll(root), "Akun")
     }
 
@@ -1252,6 +1279,11 @@ class MainActivity : Activity() {
                 val uri = data?.data ?: return
                 readAttachment(uri)
             }
+            REQ_AVATAR_FILE -> {
+                if (resultCode != RESULT_OK) return
+                val uri = data?.data ?: return
+                saveAvatar(uri)
+            }
             REQ_WEB_FILE -> {
                 val callback = webFileCallback; webFileCallback = null
                 val uris = when {
@@ -1553,7 +1585,7 @@ class MainActivity : Activity() {
             val snap = store.quota[acc.id]
             val inner = ui.column()
             val r = ui.row()
-            r.addView(ui.avatar(acc.name, acc.colorHex, 48))
+            r.addView(ui.avatarView(acc.name, acc.colorHex, acc.avatarFile, 48))
             val names = ui.column()
             names.addView(ui.label(acc.name, 17f, ui.text, true))
             names.addView(ui.mutedLabel(
@@ -1645,7 +1677,7 @@ class MainActivity : Activity() {
             val inner = ui.column()
             inner.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(16))
             val r = ui.row()
-            r.addView(ui.avatar(acc.name, acc.colorHex, 48))
+            r.addView(ui.avatarView(acc.name, acc.colorHex, acc.avatarFile, 48))
             val names = ui.column()
             names.addView(ui.label(
                 if (acc.cookies.isNotEmpty()) "Terlogin" else "Belum terbaca",
@@ -1723,8 +1755,123 @@ class MainActivity : Activity() {
             manageSelected.clear(); show(Screen.Manage)
         }
         col.addView(ui.spacer(8))
-        col.addView(ui.mutedLabel("Muse Switcher 1.8.0 · Proxy edition", 11f))
+        col.addView(ui.mutedLabel("Multix 1.9.0", 11f))
         return withBottomNav(ui.scroll(root), "Lainnya")
+    }
+
+    // ---- Slot detail panel ----
+
+    private var pendingAvatarAccount: String? = null
+
+    private fun accountDetail(acc: MuseAccount) {
+        val inner = ui.column()
+        inner.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(8))
+        val r = ui.row()
+        r.addView(ui.avatarView(acc.name, acc.colorHex, acc.avatarFile, 56))
+        val names = ui.column()
+        names.addView(ui.label(acc.name, 19f, ui.text, true))
+        names.addView(ui.mutedLabel(
+            if (webViews.liveIds().contains(acc.id)) "Aktif sekarang" else "Navigasi utama", 14f))
+        r.addView(names, ui.lp(0, weight = 1f, start = 12))
+        r.addView(ui.chip(if (acc.cookies.isNotEmpty()) "● Login" else "○ Belum", false) { })
+        inner.addView(r)
+        inner.addView(ui.spacer(14))
+        fun infoRow(label: String, value: String) {
+            val row = ui.row()
+            row.addView(ui.mutedLabel(label, 14f), ui.lp(0, weight = 1f))
+            row.addView(ui.label(value, 14f, ui.text, true))
+            inner.addView(row)
+            inner.addView(ui.spacer(8))
+        }
+        infoRow("Status sesi",
+            if (acc.cookies.isNotEmpty()) "Login terdeteksi" else "Belum terbaca")
+        infoRow("Terakhir dibuka",
+            acc.lastOpenedAt?.let { ui.relativeTime(it) } ?: "Belum dibuka")
+        infoRow("Proxy wilayah",
+            if (proxyManager.settings.enabled) "Aktif" else "Mati")
+        val snap = store.quota[acc.id]
+        if (snap?.planUsedPercent != null)
+            infoRow("Kuota gratis", "terpakai ${snap.planUsedPercent}%")
+        val dialog = AlertDialog.Builder(this).setView(inner).create()
+        inner.addView(ui.spacer(6))
+        val btnRow = ui.row()
+        btnRow.addView(ui.button("Buka akun", primary = true) {
+            dialog.dismiss(); show(Screen.Account(acc.id))
+        }, ui.lp(0, weight = 1f, end = 8))
+        btnRow.addView(ui.button("Ganti nama") {
+            dialog.dismiss(); renameAccount(acc)
+        }, ui.lp(0, weight = 1f, end = 8))
+        btnRow.addView(ui.button("Hapus", dangerBtn = true) {
+            dialog.dismiss()
+            confirm("Hapus akun ${acc.name}?",
+                "Akun dan sesi loginnya dihapus dari Multix. Akun Muse-nya sendiri tidak terhapus.",
+                "Hapus") {
+                deleteAccounts(setOf(acc.id))
+                show(Screen.Dashboard)
+            }
+        }, ui.lp(0, weight = 1f))
+        inner.addView(btnRow)
+        inner.addView(ui.spacer(8))
+        inner.addView(ui.button("Atur avatar") {
+            dialog.dismiss(); pickAvatar(acc)
+        })
+        dialog.show()
+    }
+
+    private fun renameAccount(acc: MuseAccount) {
+        val input = EditText(this).apply {
+            setText(acc.name)
+            setSelection(text.length)
+            hint = "Nama akun"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ganti nama akun")
+            .setView(input)
+            .setPositiveButton("Simpan") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    acc.name = name
+                    store.saveAccounts()
+                    toast("Nama akun diganti jadi $name.")
+                    show(Screen.Dashboard)
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun pickAvatar(acc: MuseAccount) {
+        pendingAvatarAccount = acc.id
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        try { startActivityForResult(intent, REQ_AVATAR_FILE) }
+        catch (e: Exception) { toast("Tidak ada pemilih gambar di HP ini.") }
+    }
+
+    private fun saveAvatar(uri: Uri) {
+        val id = pendingAvatarAccount ?: return
+        pendingAvatarAccount = null
+        val acc = store.account(id) ?: return
+        try {
+            val raw = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                ?: throw Exception("unreadable")
+            val side = minOf(raw.width, raw.height)
+            val square = Bitmap.createBitmap(raw, (raw.width - side) / 2, (raw.height - side) / 2, side, side)
+            val scaled = Bitmap.createScaledBitmap(square, 256, 256, true)
+            val dir = java.io.File(filesDir, "avatars").apply { mkdirs() }
+            val fileName = "$id.jpg"
+            java.io.File(dir, fileName).outputStream().use {
+                scaled.compress(Bitmap.CompressFormat.JPEG, 88, it)
+            }
+            acc.avatarFile = fileName
+            store.saveAccounts()
+            toast("Avatar ${acc.name} diganti.")
+            show(Screen.Dashboard)
+        } catch (e: Exception) {
+            toast("Gambar itu tidak bisa dibaca.")
+        }
     }
 
     private fun groupsScreen(): View {

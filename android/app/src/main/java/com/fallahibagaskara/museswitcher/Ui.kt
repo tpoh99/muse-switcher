@@ -3,6 +3,9 @@ package com.fallahibagaskara.museswitcher
 import android.app.Activity
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -448,6 +451,32 @@ class Ui(val activity: Activity) {
             }
         }
     }.apply { layoutParams = LinearLayout.LayoutParams(match, dp(10)) }
+
+    /** Avatar: user image (circle-cropped) when set, else initial. */
+    fun avatarView(name: String, colorHex: String, avatarFile: String?, sizeDp: Int = 52): View {
+        if (avatarFile.isNullOrEmpty()) return avatar(name, colorHex, sizeDp)
+        val file = java.io.File(activity.filesDir, "avatars/$avatarFile")
+        val bmp = try { BitmapFactory.decodeFile(file.absolutePath) } catch (e: Exception) { null }
+            ?: return avatar(name, colorHex, sizeDp)
+        return object : View(activity) {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat()
+            }
+            override fun onDraw(canvas: Canvas) {
+                val size = minOf(width, height).toFloat()
+                val scale = size / minOf(bmp.width, bmp.height)
+                val shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                val m = android.graphics.Matrix()
+                m.setScale(scale, scale)
+                m.postTranslate((size - bmp.width * scale) / 2, (size - bmp.height * scale) / 2)
+                shader.setLocalMatrix(m)
+                paint.shader = shader
+                canvas.drawCircle(size / 2, size / 2, size / 2, paint)
+                canvas.drawCircle(size / 2, size / 2, size / 2 - dp(1), ring)
+            }
+        }.apply { layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)) }
+    }
 
     /** Magenta header band, theme H: gradient, rounded bottom corners. */
     fun magentaBand(): Drawable = object : Drawable() {

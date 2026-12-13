@@ -85,7 +85,9 @@ data class MuseAccount(
     var lastOpenedAt: Long? = null,
     /** Setuju Otomatis: auto-click approval buttons in this account's
      *  chat. Off by default; the user enables it per account. */
-    var autoApprove: Boolean = false
+    var autoApprove: Boolean = false,
+    /** Avatar image file name inside filesDir/avatars, if the user set one. */
+    var avatarFile: String? = null
 ) {
     fun toJson(): JSONObject {
         val o = JSONObject()
@@ -96,6 +98,7 @@ data class MuseAccount(
         o.put("createdAt", createdAt)
         lastOpenedAt?.let { o.put("lastOpenedAt", it) }
         o.put("autoApprove", autoApprove)
+        avatarFile?.let { o.put("avatarFile", it) }
         return o
     }
 
@@ -116,7 +119,8 @@ data class MuseAccount(
                 cookies = cookies,
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                 lastOpenedAt = if (o.has("lastOpenedAt")) o.optLong("lastOpenedAt") else null,
-                autoApprove = o.optBoolean("autoApprove")
+                autoApprove = o.optBoolean("autoApprove"),
+                avatarFile = o.optString("avatarFile").ifEmpty { null }
             )
         }
     }
