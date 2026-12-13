@@ -1145,7 +1145,7 @@ class MainActivity : Activity() {
                     acc.email = email.text.toString().trim().ifEmpty { null }
                     store.saveAccounts()
                 }
-                show(Screen.Manage)
+                show(screen)
             }.show()
     }
 
@@ -1816,28 +1816,6 @@ class MainActivity : Activity() {
             dialog.dismiss(); pickAvatar(acc)
         })
         dialog.show()
-    }
-
-    private fun renameAccount(acc: MuseAccount) {
-        val input = EditText(this).apply {
-            setText(acc.name)
-            setSelection(text.length)
-            hint = "Nama akun"
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Ganti nama akun")
-            .setView(input)
-            .setPositiveButton("Simpan") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    acc.name = name
-                    store.saveAccounts()
-                    toast("Nama akun diganti jadi $name.")
-                    show(Screen.Dashboard)
-                }
-            }
-            .setNegativeButton("Batal", null)
-            .show()
     }
 
     private fun pickAvatar(acc: MuseAccount) {
