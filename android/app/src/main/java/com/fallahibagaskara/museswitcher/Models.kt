@@ -82,7 +82,10 @@ data class MuseAccount(
     var colorHex: String,
     var cookies: MutableList<StoredCookie> = mutableListOf(),
     var createdAt: Long = System.currentTimeMillis(),
-    var lastOpenedAt: Long? = null
+    var lastOpenedAt: Long? = null,
+    /** Setuju Otomatis: auto-click approval buttons in this account's
+     *  chat. Off by default; the user enables it per account. */
+    var autoApprove: Boolean = false
 ) {
     fun toJson(): JSONObject {
         val o = JSONObject()
@@ -92,6 +95,7 @@ data class MuseAccount(
         o.put("cookies", JSONArray().also { a -> cookies.forEach { a.put(it.toJson()) } })
         o.put("createdAt", createdAt)
         lastOpenedAt?.let { o.put("lastOpenedAt", it) }
+        o.put("autoApprove", autoApprove)
         return o
     }
 
@@ -111,7 +115,8 @@ data class MuseAccount(
                 colorHex = o.optString("colorHex").ifEmpty { accountPalette[0] },
                 cookies = cookies,
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                lastOpenedAt = if (o.has("lastOpenedAt")) o.optLong("lastOpenedAt") else null
+                lastOpenedAt = if (o.has("lastOpenedAt")) o.optLong("lastOpenedAt") else null,
+                autoApprove = o.optBoolean("autoApprove")
             )
         }
     }

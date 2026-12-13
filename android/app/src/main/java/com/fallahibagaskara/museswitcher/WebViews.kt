@@ -184,6 +184,30 @@ class WebViewManager(
         liveIds().forEach { discard(it) }
     }
 
+    /** Push the Setuju Otomatis setting into the account's live page. */
+    fun applyAutoApprove(accountId: String) {
+        val view = existing(accountId) ?: return
+        val enabled = store.account(accountId)?.autoApprove == true
+        view.evaluateJavascript(scripts.autoApprove(enabled), null)
+    }
+
+    /**
+     * Putuskan sesi: clear this account's profile cookies and the
+     * mirror, discard its WebView. The account entry stays; the next
+     * open needs a fresh login.
+     */
+    fun disconnectSession(accountId: String) {
+        discard(accountId)
+        try {
+            profile(accountId).cookieManager.removeAllCookies(null)
+            profile(accountId).cookieManager.flush()
+        } catch (e: Exception) { }
+        store.account(accountId)?.let {
+            it.cookies.clear()
+            store.saveAccounts()
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun webView(account: MuseAccount): WebView {
         webViews[account.id]?.let {
@@ -589,6 +613,11 @@ class WebViewManager(
             scope.launch {
                 delay(2000)
                 if (webViews[accountId] === view && accountId in ready) syncMirror(accountId)
+            }
+            // Setuju Otomatis, only when the user enabled it for
+            // this account (default off).
+            if (store.account(accountId)?.autoApprove == true) {
+                view.evaluateJavascript(scripts.autoApprove(true), null)
             }
             quota.refresh(accountId, view)
             scope.launch {

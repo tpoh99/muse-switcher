@@ -72,6 +72,9 @@ class MainActivity : Activity() {
         object Proxy : Screen()
         object Tutorial : Screen()
         object Groups : Screen()
+        object Pantau : Screen()
+        object Sesi : Screen()
+        object Lainnya : Screen()
         data class Account(val id: String) : Screen()
         data class Thread(val groupId: String) : Screen()
         data class GroupSettings(val groupId: String?) : Screen() // null = new
@@ -212,6 +215,8 @@ class MainActivity : Activity() {
                 if (s.groupId != null) show(Screen.Thread(s.groupId)) else show(Screen.Groups)
             Screen.Tutorial -> show(Screen.AddAccount)
             Screen.Proxy -> show(Screen.Dashboard)
+            Screen.Pantau, Screen.Sesi -> show(Screen.Lainnya)
+            Screen.Lainnya -> show(Screen.Dashboard)
             else -> show(Screen.Dashboard)
         }
     }
@@ -278,6 +283,9 @@ class MainActivity : Activity() {
             Screen.Proxy -> proxyScreen()
             Screen.Tutorial -> tutorialScreen()
             Screen.Groups -> groupsScreen()
+            Screen.Pantau -> pantauScreen()
+            Screen.Sesi -> sesiScreen()
+            Screen.Lainnya -> lainnyaScreen()
             is Screen.Account -> accountScreen(s.id)
             is Screen.Thread -> threadScreen(s.groupId)
             is Screen.GroupSettings -> groupSettingsScreen(s.groupId)
@@ -291,6 +299,7 @@ class MainActivity : Activity() {
         when (val s = screen) {
             is Screen.Thread -> updateThread(s.groupId)
             Screen.Dashboard -> if (!engine.isRunning) show(Screen.Dashboard)
+            Screen.Pantau -> show(Screen.Pantau)
             else -> { }
         }
         if (engine.isRunning) {
@@ -401,10 +410,11 @@ class MainActivity : Activity() {
         return band
     }
 
-    /** Theme H bottom navigation: Akun · Proxy · Grup · Backup. */
+    /** Bottom navigation: Akun · Muse Talk · + · Proxy · Lainnya. */
     private fun bottomNav(active: String): View {
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.WHITE)
             setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(10))
             elevation = ui.dp(6).toFloat()
@@ -414,15 +424,25 @@ class MainActivity : Activity() {
             col.gravity = Gravity.CENTER_HORIZONTAL
             val color = if (label == active) ui.accent else Color.parseColor("#9696A0")
             val g = ui.label(glyph, 20f, color, true); g.gravity = Gravity.CENTER
-            val l = ui.label(label, 12f, color, label == active); l.gravity = Gravity.CENTER
+            val l = ui.label(label, 11f, color, label == active); l.gravity = Gravity.CENTER
             col.addView(g); col.addView(l)
             col.isClickable = true; col.setOnClickListener { onClick() }
             nav.addView(col, ui.lp(0, weight = 1f))
         }
         item("⌂", "Akun") { show(Screen.Dashboard) }
+        item("💬", "Muse Talk") { show(Screen.Groups) }
+        val plusWrap = ui.column()
+        plusWrap.gravity = Gravity.CENTER_HORIZONTAL
+        val plus = ui.label("+", 26f, Color.WHITE, true)
+        plus.gravity = Gravity.CENTER
+        plus.background = ui.gradientRounded(28)
+        plus.layoutParams = LinearLayout.LayoutParams(ui.dp(64), ui.dp(48))
+        plus.isClickable = true
+        plus.setOnClickListener { show(Screen.AddAccount) }
+        plusWrap.addView(plus)
+        nav.addView(plusWrap, ui.lp(0, weight = 1f))
         item("◎", "Proxy") { show(Screen.Proxy) }
-        item("👥", "Grup") { show(Screen.Groups) }
-        item("⇪", "Backup") { backupMenu() }
+        item("☰", "Lainnya") { show(Screen.Lainnya) }
         return nav
     }
 
@@ -568,9 +588,9 @@ class MainActivity : Activity() {
             val gcInner = ui.row()
             gcInner.addView(ui.gradientTile("👥", 52, 22f))
             val gcCol = ui.column()
-            gcCol.addView(ui.label("Group Chats", 17f, ui.text, true))
+            gcCol.addView(ui.label("Muse Talk", 17f, ui.text, true))
             gcCol.addView(ui.spacer(2))
-            gcCol.addView(ui.mutedLabel("Your groups, with @mentions, roles, review and A2A relay.", 15f))
+            gcCol.addView(ui.mutedLabel("Chat bareng tim AI kamu, pakai @mention, peran, review, dan relay. Isi grup bebas, tidak dibatasi.", 15f))
             gcInner.addView(gcCol, ui.lp(0, weight = 1f, start = 14))
             gcInner.addView(ui.label("›", 22f, ui.accent))
             col.addView(ui.cardView(gcInner) { show(Screen.Groups) })
@@ -647,10 +667,10 @@ class MainActivity : Activity() {
                 item.isClickable = true; item.setOnClickListener { onClick() }
                 menuRow.addView(item, ui.lp(0, weight = 1f))
             }
-            menuItem("◎", "Proxy") { show(Screen.Proxy) }
+            menuItem("∿", "Pantau") { show(Screen.Pantau) }
+            menuItem("▦", "Sesi") { show(Screen.Sesi) }
+            menuItem("💬", "Muse Talk") { show(Screen.Groups) }
             menuItem("⇪", "Backup") { backupMenu() }
-            menuItem("👥", "Grup") { show(Screen.Groups) }
-            menuItem("⚙", "Atur") { manageSelected.clear(); show(Screen.Manage) }
             col.addView(menuRow)
         }
 
@@ -690,7 +710,7 @@ class MainActivity : Activity() {
                 "so you can move accounts between devices.", 12f))
 
         col.addView(ui.spacer(12))
-        col.addView(ui.mutedLabel("Muse Switcher 1.7.9 · Proxy edition", 11f))
+        col.addView(ui.mutedLabel("Muse Switcher 1.8.0 · Proxy edition", 11f))
         return withBottomNav(ui.scroll(root), "Akun")
     }
 
@@ -1499,18 +1519,226 @@ class MainActivity : Activity() {
 
     // ---- Group chats ----
 
+    // ---- Pantau Kuota ----
+
+    private fun pantauScreen(): View {
+        val root = ui.column()
+        val snaps = store.accounts.mapNotNull { acc -> store.quota[acc.id]?.let { acc to it } }
+        val avgUsed = snaps.mapNotNull { it.second.planUsedPercent }
+            .takeIf { it.isNotEmpty() }?.average()?.toInt()
+        root.addView(magentaHeader(
+            "Pantau Kuota", "Semua akun dalam satu layar",
+            "${store.accounts.size} akun" + (avgUsed?.let { " · rata-rata terpakai $it%" } ?: "")
+        ) { show(Screen.AddAccount) })
+        val col = ui.column()
+        col.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(24))
+        root.addView(col)
+
+        val best = snaps.filter { it.second.planUsedPercent != null }
+            .minByOrNull { it.second.planUsedPercent!! }
+        val hero = ui.column()
+        hero.addView(ui.whiteLabel("Kuota paling sehat", 18f, bold = true))
+        hero.addView(ui.spacer(2))
+        hero.addView(ui.whiteLabel(
+            best?.let { "${it.first.name} — gratis baru terpakai ${it.second.planUsedPercent}%" }
+                ?: "Belum ada data kuota. Cek semua akun dulu ya.",
+            15f, alpha = 230))
+        hero.addView(ui.spacer(12))
+        hero.addView(ui.whitePillButton("Cek semua akun") { checkAllQuota() }, ui.lp(ui.wrap))
+        col.addView(ui.heroCard(hero))
+        col.addView(ui.spacer(16))
+
+        if (store.accounts.isEmpty()) col.addView(ui.mutedLabel("Belum ada akun."))
+        for (acc in store.accounts) {
+            val snap = store.quota[acc.id]
+            val inner = ui.column()
+            val r = ui.row()
+            r.addView(ui.avatar(acc.name, acc.colorHex, 48))
+            val names = ui.column()
+            names.addView(ui.label(acc.name, 17f, ui.text, true))
+            names.addView(ui.mutedLabel(
+                snap?.let {
+                    listOfNotNull(it.planValue.takeIf { v -> v.isNotBlank() },
+                        it.planSubtext?.takeIf { v -> v.isNotBlank() },
+                        "dicek " + ui.relativeTime(it.checkedAt)).joinToString(" · ")
+                } ?: "Kuota belum dicek",
+                13f))
+            r.addView(names, ui.lp(0, weight = 1f, start = 12))
+            r.addView(ui.chip(if (webViews.quota.isRefreshing(acc.id)) "…" else "Cek", false) {
+                val view = webViews.webView(acc)
+                webViews.quota.refresh(acc.id, view, force = true)
+                toast("Mengecek kuota ${acc.name}…")
+            }, ui.lp(ui.wrap))
+            inner.addView(r)
+            if (snap?.planUsedPercent != null) {
+                inner.addView(ui.spacer(12))
+                val br = ui.row()
+                br.addView(ui.mutedLabel("Gratis", 13f), ui.lp(ui.dp(76)))
+                br.addView(ui.usedBar(snap.planUsedPercent!!), ui.lp(0, weight = 1f, end = 10))
+                br.addView(ui.label("${snap.planUsedPercent}%", 14f, ui.text, true))
+                inner.addView(br)
+            }
+            if (snap?.extraUsedPercent != null) {
+                inner.addView(ui.spacer(8))
+                val br = ui.row()
+                br.addView(ui.mutedLabel("Tambahan", 13f), ui.lp(ui.dp(76)))
+                br.addView(ui.usedBar(snap.extraUsedPercent!!), ui.lp(0, weight = 1f, end = 10))
+                br.addView(ui.label("${snap.extraUsedPercent}%", 14f, ui.text, true))
+                inner.addView(br)
+            }
+            col.addView(ui.cardView(inner) { show(Screen.Account(acc.id)) })
+            col.addView(ui.spacer(12))
+        }
+        col.addView(ui.mutedLabel(
+            "Persen adalah kuota yang sudah terpakai. Cek semua akun membuka halaman " +
+                "tiap akun bergantian, jadi butuh waktu dan RAM.", 12f))
+        return withBottomNav(ui.scroll(root), "Lainnya")
+    }
+
+    private fun checkAllQuota() {
+        if (store.accounts.isEmpty()) { toast("Belum ada akun."); return }
+        toast("Mengecek kuota ${store.accounts.size} akun bergantian…")
+        scope.launch {
+            for (acc in store.accounts) {
+                val view = webViews.webView(acc)
+                // Give a cold page time to load before reading quota.
+                var waited = 0
+                while (view.url == null && waited < 20) { delay(500); waited++ }
+                webViews.quota.refresh(acc.id, view, force = true)
+                delay(3500)
+            }
+            toast("Cek kuota selesai.")
+            if (screen == Screen.Pantau) show(Screen.Pantau)
+        }
+    }
+
+    // ---- Sesi Akun ----
+
+    private fun sesiScreen(): View {
+        val root = ui.column()
+        val live = webViews.liveIds().size
+        root.addView(magentaHeader(
+            "Sesi Akun", "Login tiap akun terpisah",
+            "$live sesi aktif di HP ini"
+        ) { show(Screen.AddAccount) })
+        val col = ui.column()
+        col.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(24))
+        root.addView(col)
+        col.addView(ui.mutedLabel(
+            "Profil WebView terpisah per akun — cookie dan penyimpanan tiap akun " +
+                "benar-benar terpisah. Setuju Otomatis membuat app mengklik sendiri " +
+                "tombol setuju di chat akun itu; nyalakan hanya kalau bro yakin."))
+        col.addView(ui.spacer(16))
+        if (store.accounts.isEmpty()) col.addView(ui.mutedLabel("Belum ada akun."))
+        for (acc in store.accounts) {
+            val card = ui.column()
+            card.background = ui.rounded(Color.WHITE, 20, ui.line)
+            card.elevation = ui.dp(2).toFloat()
+            val strip = ui.row()
+            strip.background = ui.rounded(Color.parseColor("#120A16"), 20)
+            strip.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
+            strip.addView(ui.whiteLabel(acc.name, 16f, bold = true), ui.lp(0, weight = 1f))
+            strip.addView(ui.whiteLabel(
+                acc.lastOpenedAt?.let { "Aktif " + ui.relativeTime(it) } ?: "Belum dibuka",
+                13f, alpha = 220))
+            card.addView(strip)
+            val inner = ui.column()
+            inner.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(16))
+            val r = ui.row()
+            r.addView(ui.avatar(acc.name, acc.colorHex, 48))
+            val names = ui.column()
+            names.addView(ui.label(
+                if (acc.cookies.isNotEmpty()) "Terlogin" else "Belum terbaca",
+                16f, ui.text, true))
+            names.addView(ui.mutedLabel("Cookie tersimpan di profil sendiri", 13f))
+            r.addView(names, ui.lp(0, weight = 1f, start = 12))
+            inner.addView(r)
+            inner.addView(ui.spacer(14))
+            val toggleRow = ui.row()
+            val toggleCol = ui.column()
+            toggleCol.addView(ui.label("Setuju Otomatis", 16f, ui.text, true))
+            toggleCol.addView(ui.mutedLabel("Klik sendiri tombol setuju di chat", 13f))
+            toggleRow.addView(toggleCol, ui.lp(0, weight = 1f, end = 12))
+            toggleRow.addView(ui.toggle(acc.autoApprove) {
+                acc.autoApprove = !acc.autoApprove
+                store.saveAccounts()
+                webViews.applyAutoApprove(acc.id)
+                toast(if (acc.autoApprove)
+                    "Setuju Otomatis menyala untuk ${acc.name}."
+                else "Setuju Otomatis mati untuk ${acc.name}.")
+                show(Screen.Sesi)
+            })
+            inner.addView(toggleRow)
+            inner.addView(ui.spacer(14))
+            val btnRow = ui.row()
+            btnRow.addView(ui.button("Buka", primary = true) { show(Screen.Account(acc.id)) },
+                ui.lp(0, weight = 1f, end = 8))
+            btnRow.addView(ui.button("Kuota") { show(Screen.Pantau) },
+                ui.lp(0, weight = 1f, end = 8))
+            btnRow.addView(ui.button("Putuskan", dangerBtn = true) {
+                confirm("Putuskan sesi ${acc.name}?",
+                    "Cookie login akun ini dihapus dari HP. Akunnya tetap ada, " +
+                        "tapi nanti harus login ulang.",
+                    "Putuskan") {
+                    webViews.disconnectSession(acc.id)
+                    toast("Sesi ${acc.name} diputuskan.")
+                    show(Screen.Sesi)
+                }
+            }, ui.lp(0, weight = 1f))
+            inner.addView(btnRow)
+            card.addView(inner)
+            col.addView(card)
+            col.addView(ui.spacer(14))
+        }
+        return withBottomNav(ui.scroll(root), "Lainnya")
+    }
+
+    // ---- Lainnya ----
+
+    private fun lainnyaScreen(): View {
+        val root = ui.column()
+        root.addView(magentaHeader(
+            "Lainnya", "Menu tambahan",
+            "◎  " + if (proxyManager.settings.enabled) "Proxy aktif" else "Proxy mati"
+        ) { show(Screen.AddAccount) })
+        val col = ui.column()
+        col.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(24))
+        root.addView(col)
+        fun menuRow(glyph: String, title: String, sub: String, onClick: () -> Unit) {
+            val inner = ui.row()
+            inner.addView(ui.gradientTile(glyph, 52, 22f))
+            val texts = ui.column()
+            texts.addView(ui.label(title, 17f, ui.text, true))
+            texts.addView(ui.mutedLabel(sub, 14f))
+            inner.addView(texts, ui.lp(0, weight = 1f, start = 14))
+            inner.addView(ui.label("›", 22f, ui.accent))
+            col.addView(ui.cardView(inner, onClick))
+            col.addView(ui.spacer(12))
+        }
+        menuRow("∿", "Pantau Kuota", "Kuota gratis dan tambahan semua akun") { show(Screen.Pantau) }
+        menuRow("▦", "Sesi Akun", "Status login dan Setuju Otomatis per akun") { show(Screen.Sesi) }
+        menuRow("◎", "Proxy wilayah", proxyManager.statusText) { show(Screen.Proxy) }
+        menuRow("⇪", "Backup", "Export / Import backup akun") { backupMenu() }
+        menuRow("⚙", "Atur akun", "Ganti nama, urutan, hapus akun") {
+            manageSelected.clear(); show(Screen.Manage)
+        }
+        col.addView(ui.spacer(8))
+        col.addView(ui.mutedLabel("Muse Switcher 1.8.0 · Proxy edition", 11f))
+        return withBottomNav(ui.scroll(root), "Lainnya")
+    }
+
     private fun groupsScreen(): View {
         val col = ui.column()
-        col.addView(header("Group chats") { show(Screen.Dashboard) })
+        col.addView(header("Muse Talk") { show(Screen.Dashboard) })
         col.addView(ui.spacer(8))
         col.addView(ui.mutedLabel("One prompt to several accounts, answers side by side. Prompts go into each account's chat that is already open, like the Mac app — a group does not start new muse.ai chats. At most ${GroupEngine.MAX_CONCURRENT} accounts run at once; the rest queue."))
         col.addView(ui.spacer(14))
-        col.addView(ui.button("+ New group", primary = true) {
+        col.addView(ui.button("+ Grup baru", primary = true) {
             if (store.accounts.isEmpty()) toast("Add at least one account first.")
             else show(Screen.GroupSettings(null))
         })
         col.addView(ui.spacer(16))
-        if (store.groups.isEmpty()) col.addView(ui.mutedLabel("No groups yet."))
+        if (store.groups.isEmpty()) col.addView(ui.mutedLabel("Belum ada grup. Buat grup pertama, isi anggotanya bebas."))
         for (group in store.groups) {
             val inner = ui.column()
             val r = ui.row()
@@ -1528,7 +1756,7 @@ class MainActivity : Activity() {
         }
         val page = ui.column(col)
         page.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(24))
-        return withBottomNav(ui.scroll(page), "Grup")
+        return withBottomNav(ui.scroll(page), "Muse Talk")
     }
 
     private fun threadScreen(groupId: String): View {

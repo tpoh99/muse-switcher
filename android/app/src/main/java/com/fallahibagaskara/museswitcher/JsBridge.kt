@@ -148,6 +148,48 @@ class Scripts(private val context: Context) {
         } catch (_) { return JSON.stringify({ found: false }); } })();
     """.trimIndent()
 
+    /**
+     * Setuju Otomatis: when enabled for an account, watch its page and
+     * click approval buttons (setuju / izinkan / konfirmasi / approve /
+     * allow …) so Muse is not blocked waiting. Off by default, per
+     * account, user-enabled. Never clicks cancel/reject/send/stop.
+     * group-send/group-poll already honour __museAutoApprove and
+     * __museScanAutoApprove; this defines them.
+     */
+    fun autoApprove(enabled: Boolean): String = """
+        (() => { try {
+          window.__museAutoApprove = $enabled;
+          if (window.__museAutoApproveTimer) {
+            clearInterval(window.__museAutoApproveTimer);
+            window.__museAutoApproveTimer = null;
+          }
+          if (!window.__museAutoApprove) return JSON.stringify({ ok: true, on: false });
+          const OK = /^(setuju|setujui|izinkan|konfirmasi|lanjutkan|terima|ya|approve|allow|confirm|continue|yes|ok)$/i;
+          const NO = /(batal|cancel|tolak|reject|deny|kirim|send|stop|berhenti|hapus|delete)/i;
+          window.__museScanAutoApprove = function () {
+            try {
+              const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
+              for (const b of buttons) {
+                if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+                const r = b.getBoundingClientRect();
+                if (r.width < 24 || r.height < 16) continue;
+                const label = ((b.innerText || b.getAttribute('aria-label') || '') + '').trim();
+                if (!label || label.length > 40 || NO.test(label)) continue;
+                if (OK.test(label)) {
+                  window.__museAutoApproveLast = label + ' @ ' + new Date().toLocaleTimeString();
+                  b.click();
+                  return true;
+                }
+              }
+            } catch (_) {}
+            return false;
+          };
+          window.__museAutoApproveTimer = setInterval(window.__museScanAutoApprove, 1500);
+          window.__museScanAutoApprove();
+          return JSON.stringify({ ok: true, on: true });
+        } catch (e) { return JSON.stringify({ ok: false }); } })();
+    """.trimIndent()
+
     /** iOS composerHasDraft, adapter injected the same way. */
     fun composerDraft(): String = """
         (() => { try {

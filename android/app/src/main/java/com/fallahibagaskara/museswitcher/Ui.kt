@@ -414,6 +414,41 @@ class Ui(val activity: Activity) {
     /** The white 25% divider inside the hero card on iOS. */
     fun dividerWhite(): View = hairline(Color.argb(64, 255, 255, 255))
 
+    /** Pill toggle switch (Setuju Otomatis), pink when on. */
+    fun toggle(on: Boolean, onClick: () -> Unit): View = object : View(activity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            val r = height / 2f
+            paint.color = if (on) accent else Color.parseColor("#E2E8F0")
+            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, paint)
+            val cx = if (on) width - r else r
+            paint.color = Color.WHITE
+            canvas.drawCircle(cx, r, r - dp(3), paint)
+        }
+    }.apply {
+        layoutParams = LinearLayout.LayoutParams(dp(56), dp(32))
+        isClickable = true; setOnClickListener { onClick() }
+    }
+
+    /** Used-percent bar for Pantau Kuota: pink gradient, red when full. */
+    fun usedBar(usedPercent: Int): View = object : View(activity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            val r = height / 2f
+            paint.color = Color.parseColor("#FFE0EE")
+            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, paint)
+            val pct = usedPercent.coerceIn(0, 100)
+            if (pct > 0) {
+                val w = maxOf(height.toFloat(), width * pct / 100f)
+                paint.shader = LinearGradient(0f, 0f, width.toFloat(), 0f,
+                    if (pct >= 90) Color.parseColor("#DC2626") else Color.parseColor("#B537F2"),
+                    accent2, Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(RectF(0f, 0f, w, height.toFloat()), r, r, paint)
+                paint.shader = null
+            }
+        }
+    }.apply { layoutParams = LinearLayout.LayoutParams(match, dp(10)) }
+
     /** Magenta header band, theme H: gradient, rounded bottom corners. */
     fun magentaBand(): Drawable = object : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
