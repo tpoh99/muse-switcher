@@ -478,6 +478,47 @@ class Ui(val activity: Activity) {
         }.apply { layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)) }
     }
 
+    /** Six card gradient themes (slot/deck), theme H family. */
+    fun cardThemeDrawable(index: Int, radiusDp: Int = 24): GradientDrawable {
+        val pairs = listOf(
+            "#ED005A" to "#B537F2", "#FF7A00" to "#ED005A", "#00B4DB" to "#0083B0",
+            "#11998E" to "#38EF7D", "#8E2DE2" to "#FF6A00", "#232526" to "#ED005A"
+        )
+        val (a, b) = pairs[((index % pairs.size) + pairs.size) % pairs.size]
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor(a), Color.parseColor(b))
+        ).apply { cornerRadius = dp(radiusDp).toFloat() }
+    }
+
+    /** Simple 7-day activity bar chart. */
+    fun barChart(values: List<Int>, labels: List<String>): View = object : View(activity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted; textSize = dp(11).toFloat(); textAlign = Paint.Align.CENTER
+        }
+        override fun onDraw(canvas: Canvas) {
+            if (values.isEmpty()) return
+            val maxV = maxOf(1, values.max())
+            val slotW = width.toFloat() / values.size
+            val barW = slotW * 0.52f
+            val chartH = height - dp(24)
+            values.forEachIndexed { i, v ->
+                val h = maxOf(dp(4).toFloat(), chartH * v / maxV.toFloat())
+                val x = slotW * i + (slotW - barW) / 2
+                paint.shader = LinearGradient(0f, 0f, 0f, height.toFloat(),
+                    accent2, Color.parseColor("#B537F2"), Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(RectF(x, chartH - h, x + barW, chartH.toFloat()),
+                    dp(6).toFloat(), dp(6).toFloat(), paint)
+                paint.shader = null
+                canvas.drawText(labels.getOrElse(i) { "" }, slotW * i + slotW / 2,
+                    height - dp(6).toFloat(), textPaint)
+                if (v > 0) canvas.drawText(v.toString(), slotW * i + slotW / 2,
+                    chartH - h - dp(4), textPaint)
+            }
+        }
+    }.apply { layoutParams = LinearLayout.LayoutParams(match, dp(130)) }
+
     /** Magenta header band, theme H: gradient, rounded bottom corners. */
     fun magentaBand(): Drawable = object : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)

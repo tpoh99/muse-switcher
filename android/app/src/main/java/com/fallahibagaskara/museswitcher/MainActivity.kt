@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContentValues
+import android.app.ActivityManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -168,6 +169,18 @@ class MainActivity : Activity() {
             if ((screen as? Screen.Account)?.id == id) {
                 toast("That account's page was reclaimed by Android. Reopening it…")
                 show(Screen.Account(id))
+            }
+        }
+        webViews.onIncomingMessage = { id ->
+            runOnUiThread {
+                val foreground = (screen as? Screen.Account)?.id == id
+                if (!foreground && !engine.isRunning) {
+                    store.account(id)?.let {
+                        it.unreadCount += 1
+                        store.saveAccounts()
+                        if (screen == Screen.Dashboard) show(Screen.Dashboard)
+                    }
+                }
             }
         }
         webViews.fileChooserHandler = { callback, params -> openWebFileChooser(callback, params) }
@@ -613,10 +626,17 @@ class MainActivity : Activity() {
             // accounts the content exceeded the viewport, no remeasure
             // happened, and the cards appeared — the reported bug.
             accHead.addView(ui.spacer(0), ui.lp(0, 0, weight = 1f))
+            accHead.addView(ui.textButton(if (deckMode()) "Grid" else "Kartu") {
+                setDeckMode(!deckMode()); show(Screen.Dashboard)
+            })
             accHead.addView(ui.textButton("Manage") { manageSelected.clear(); show(Screen.Manage) })
             col.addView(accHead)
             col.addView(ui.spacer(12))
 
+            if (deckMode() && store.accounts.isNotEmpty()) {
+                col.addView(deckView())
+                col.addView(ui.spacer(10))
+            } else {
             // Slot grid (Multix): tap a slot for its detail panel.
             val slots = store.accounts + listOf<MuseAccount?>(null)
             var i = 0
@@ -653,7 +673,19 @@ class MainActivity : Activity() {
                             slot.addView(badge, ui.lp(ui.wrap))
                             slot.addView(ui.spacer(6))
                         }
+                        val themeStrip = ui.spacer(0)
+                        themeStrip.background = ui.cardThemeDrawable(acc.cardTheme, 4)
+                        slot.addView(themeStrip, LinearLayout.LayoutParams(ui.match, ui.dp(8)))
+                        slot.addView(ui.spacer(10))
                         slot.addView(ui.avatarView(acc.name, acc.colorHex, acc.avatarFile, 56))
+                        if (acc.unreadCount > 0) {
+                            slot.addView(ui.spacer(6))
+                            val badge = ui.label("● ${acc.unreadCount} pesan baru", 11f, Color.WHITE, true)
+                            badge.gravity = Gravity.CENTER
+                            badge.background = ui.rounded(Color.parseColor("#DC2626"), 12)
+                            badge.setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2))
+                            slot.addView(badge, ui.lp(ui.wrap))
+                        }
                         slot.addView(ui.spacer(8))
                         val nm = ui.label(acc.name, 15f, ui.text, true); nm.gravity = Gravity.CENTER
                         slot.addView(nm)
@@ -680,6 +712,7 @@ class MainActivity : Activity() {
                 col.addView(gridRow)
                 col.addView(ui.spacer(10))
                 i += 3
+            }
             }
             col.addView(ui.spacer(18))
             // Menu circles, theme H reference style.
@@ -737,7 +770,7 @@ class MainActivity : Activity() {
                 "so you can move accounts between devices.", 12f))
 
         col.addView(ui.spacer(12))
-        col.addView(ui.mutedLabel("Multix 1.9.0", 11f))
+        col.addView(ui.mutedLabel("Multix 2.0.0", 11f))
         return withBottomNav(ui.scroll(root), "Akun")
     }
 
@@ -757,7 +790,9 @@ class MainActivity : Activity() {
     private fun accountScreen(id: String): View {
         val acc = store.account(id) ?: return dashboardScreen()
         proxyManager.gateError()?.let { return proxyBlockedScreen(it) }
-        acc.lastOpenedAt = System.currentTimeMillis(); store.saveAccounts()
+        acc.lastOpenedAt = System.currentTimeMillis()
+        acc.unreadCount = 0
+        store.saveAccounts()
         val view = webViews.webView(acc)
         (view.parent as? ViewGroup)?.removeView(view)
 
@@ -775,7 +810,18 @@ class MainActivity : Activity() {
             webViews.quota.refresh(acc.id, view, force = true)
             toast("Checking quota…")
         }, ui.lp(ui.wrap, end = 8))
-        bar.addView(ui.button("⌂") { view.loadUrl(WebViewManager.MUSE_URL) }, ui.lp(ui.wrap))
+        bar.addView(ui.button("⌂") { view.loadUrl(WebViewManager.MUSE_URL) }, ui.lp(ui.wrap, end = 8))
+        bar.addView(ui.button("⋮") {
+            val options = arrayOf("Chats", "Search", "Settings", "Muat ulang halaman")
+            val testIds = arrayOf("hatch-chat-switcher-trigger", "hatch-nav-search", "hatch-dock-more", "")
+            AlertDialog.Builder(this).setTitle("Pintasan Muse")
+                .setItems(options) { _, which ->
+                    if (testIds[which].isEmpty()) view.reload()
+                    else view.evaluateJavascript(Scripts(this).webShortcut(testIds[which])) { result ->
+                        if (result == "\"missing\"") toast("Pintasan itu belum tampil di halaman ini.")
+                    }
+                }.setNegativeButton("Batal", null).show()
+        }, ui.lp(ui.wrap))
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1621,6 +1667,41 @@ class MainActivity : Activity() {
             col.addView(ui.cardView(inner) { show(Screen.Account(acc.id)) })
             col.addView(ui.spacer(12))
         }
+        // Monitor RAM + aktivitas 7 hari + bebaskan RAM.
+        val monInner = ui.column()
+        monInner.addView(ui.label("Monitor perangkat", 17f, ui.text, true))
+        monInner.addView(ui.spacer(8))
+        val am = getSystemService(ActivityManager::class.java)
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val totalGb = memInfo.totalMem / 1_073_741_824.0
+        val availGb = memInfo.availMem / 1_073_741_824.0
+        val usedPct = if (memInfo.totalMem > 0)
+            ((memInfo.totalMem - memInfo.availMem) * 100 / memInfo.totalMem).toInt() else 0
+        monInner.addView(ui.mutedLabel(
+            "RAM HP terpakai $usedPct% · bebas ${"%.1f".format(availGb)} dari ${"%.1f".format(totalGb)} GB · " +
+                "${webViews.liveIds().size} halaman akun hidup", 14f))
+        monInner.addView(ui.spacer(8))
+        monInner.addView(ui.usedBar(usedPct))
+        monInner.addView(ui.spacer(14))
+        monInner.addView(ui.label("Aktivitas Muse Talk 7 hari", 15f, ui.text, true))
+        val dayMs = 86_400_000L
+        val todayStart = System.currentTimeMillis() / dayMs * dayMs
+        val values = (6 downTo 0).map { back ->
+            val start = todayStart - back * dayMs
+            store.groups.sumOf { g -> g.messages.count { it.date in start until start + dayMs } }
+        }
+        val fmt = SimpleDateFormat("EEE", Locale("id", "ID"))
+        val labels = (6 downTo 0).map { back -> fmt.format(Date(todayStart - back * dayMs)) }
+        monInner.addView(ui.barChart(values, labels))
+        monInner.addView(ui.spacer(10))
+        monInner.addView(ui.button("Bebaskan RAM (tanpa logout)") {
+            webViews.destroyAll()
+            toast("Halaman akun ditutup, login tetap tersimpan.")
+            show(Screen.Pantau)
+        })
+        col.addView(ui.cardView(monInner))
+        col.addView(ui.spacer(12))
         col.addView(ui.mutedLabel(
             "Persen adalah kuota yang sudah terpakai. Cek semua akun membuka halaman " +
                 "tiap akun bergantian, jadi butuh waktu dan RAM.", 12f))
@@ -1660,6 +1741,12 @@ class MainActivity : Activity() {
             "Profil WebView terpisah per akun — cookie dan penyimpanan tiap akun " +
                 "benar-benar terpisah. Setuju Otomatis membuat app mengklik sendiri " +
                 "tombol setuju di chat akun itu; nyalakan hanya kalau bro yakin."))
+        col.addView(ui.spacer(16))
+        col.addView(ui.button("Bebaskan RAM (tanpa logout)") {
+            webViews.destroyAll()
+            toast("Halaman akun ditutup, login tetap tersimpan.")
+            show(Screen.Sesi)
+        })
         col.addView(ui.spacer(16))
         if (store.accounts.isEmpty()) col.addView(ui.mutedLabel("Belum ada akun."))
         for (acc in store.accounts) {
@@ -1755,11 +1842,89 @@ class MainActivity : Activity() {
             manageSelected.clear(); show(Screen.Manage)
         }
         col.addView(ui.spacer(8))
-        col.addView(ui.mutedLabel("Multix 1.9.0", 11f))
+        col.addView(ui.mutedLabel("Multix 2.0.0", 11f))
         return withBottomNav(ui.scroll(root), "Lainnya")
     }
 
     // ---- Slot detail panel ----
+
+    private var deckIndex = 0
+
+    private fun deckMode(): Boolean =
+        getSharedPreferences("multix", MODE_PRIVATE).getBoolean("deckMode", false)
+
+    private fun setDeckMode(on: Boolean) =
+        getSharedPreferences("multix", MODE_PRIVATE).edit().putBoolean("deckMode", on).apply()
+
+    /** Swipe-up card deck: one big account card, swipe or tap arrows. */
+    private fun deckView(): View {
+        val accounts = store.accounts
+        deckIndex = ((deckIndex % accounts.size) + accounts.size) % accounts.size
+        val acc = accounts[deckIndex]
+        val card = ui.column()
+        card.gravity = Gravity.CENTER_HORIZONTAL
+        card.background = ui.cardThemeDrawable(acc.cardTheme, 28)
+        card.setPadding(ui.dp(24), ui.dp(28), ui.dp(24), ui.dp(24))
+        card.elevation = ui.dp(6).toFloat()
+        card.addView(ui.avatarView(acc.name, acc.colorHex, acc.avatarFile, 84))
+        card.addView(ui.spacer(14))
+        val nm = ui.whiteLabel(acc.name, 26f, bold = true); nm.gravity = Gravity.CENTER
+        card.addView(nm)
+        val st = ui.whiteLabel(
+            when {
+                acc.unreadCount > 0 -> "● ${acc.unreadCount} pesan baru"
+                webViews.liveIds().contains(acc.id) -> "Aktif sekarang"
+                acc.cookies.isNotEmpty() -> "Terlogin"
+                else -> "Belum login"
+            }, 15f, alpha = 235)
+        st.gravity = Gravity.CENTER
+        card.addView(st)
+        store.quota[acc.id]?.planUsedPercent?.let {
+            val q = ui.whiteLabel("Kuota gratis terpakai $it%", 14f, alpha = 220)
+            q.gravity = Gravity.CENTER
+            card.addView(ui.spacer(4)); card.addView(q)
+        }
+        card.addView(ui.spacer(18))
+        val btnRow = ui.row()
+        btnRow.addView(ui.whitePillButton("▲") { deckStep(-1) }, ui.lp(ui.wrap, end = 10))
+        btnRow.addView(ui.whitePillButton("Buka akun ↗") { show(Screen.Account(acc.id)) },
+            ui.lp(ui.wrap, end = 10))
+        btnRow.addView(ui.whitePillButton("▼") { deckStep(1) }, ui.lp(ui.wrap))
+        card.addView(btnRow)
+        card.addView(ui.spacer(10))
+        val hint = ui.whiteLabel(
+            "Geser atas/bawah ganti akun · ketuk kartu untuk detail · ${deckIndex + 1}/${accounts.size}",
+            12f, alpha = 210)
+        hint.gravity = Gravity.CENTER
+        card.addView(hint)
+        var downY = 0f
+        card.setOnTouchListener { _, event ->
+            when (event.action) {
+                android.view.MotionEvent.ACTION_DOWN -> { downY = event.y; true }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val dy = event.y - downY
+                    when {
+                        dy < -60 -> deckStep(1)
+                        dy > 60 -> deckStep(-1)
+                        else -> accountDetail(acc)
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+        return card
+    }
+
+    private fun deckStep(delta: Int) {
+        deckIndex += delta
+        try {
+            val vibrator = getSystemService(android.os.Vibrator::class.java)
+            vibrator?.vibrate(android.os.VibrationEffect.createOneShot(
+                18, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (e: Exception) { }
+        show(Screen.Dashboard)
+    }
 
     private var pendingAvatarAccount: String? = null
 
@@ -1814,6 +1979,14 @@ class MainActivity : Activity() {
         inner.addView(ui.spacer(8))
         inner.addView(ui.button("Atur avatar") {
             dialog.dismiss(); pickAvatar(acc)
+        })
+        inner.addView(ui.spacer(8))
+        inner.addView(ui.button("Tema kartu: ganti warna") {
+            acc.cardTheme = (acc.cardTheme + 1) % 6
+            store.saveAccounts()
+            dialog.dismiss()
+            toast("Tema kartu ${acc.name} diganti.")
+            show(Screen.Dashboard)
         })
         dialog.show()
     }
@@ -2075,7 +2248,7 @@ class MainActivity : Activity() {
     }
 
     private fun messageMenu(groupId: String, m: GroupChatMessage) {
-        val options = mutableListOf("Copy text")
+        val options = mutableListOf("Balas kutipan", "Copy text")
         if (!m.isUser && store.account(m.accountId) != null) options.add("Continue in account")
         if (!m.isUser && m.status in listOf(
                 GroupChatStatus.FAILED, GroupChatStatus.NEEDS_LOGIN, GroupChatStatus.TIMED_OUT)
@@ -2083,6 +2256,14 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(m.senderName.ifEmpty { "Message" })
             .setItems(options.toTypedArray()) { _, which ->
                 when (options[which]) {
+                    "Balas kutipan" -> {
+                        val composer = threadComposer ?: return@setItems
+                        val quote = m.content.lineSequence().firstOrNull()?.take(120) ?: ""
+                        val mention = if (m.isUser) "" else "@" + m.senderName + " "
+                        composer.setText("> $quote\n$mention")
+                        composer.setSelection(composer.text.length)
+                        composer.requestFocus()
+                    }
                     "Copy text" -> {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("Muse Switcher", m.content))

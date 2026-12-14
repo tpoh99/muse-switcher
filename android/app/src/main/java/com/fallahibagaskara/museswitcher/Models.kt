@@ -87,7 +87,11 @@ data class MuseAccount(
      *  chat. Off by default; the user enables it per account. */
     var autoApprove: Boolean = false,
     /** Avatar image file name inside filesDir/avatars, if the user set one. */
-    var avatarFile: String? = null
+    var avatarFile: String? = null,
+    /** Unread incoming replies while this account was in background. */
+    var unreadCount: Int = 0,
+    /** Card gradient theme index 0..5 for the slot/deck card. */
+    var cardTheme: Int = 0
 ) {
     fun toJson(): JSONObject {
         val o = JSONObject()
@@ -99,6 +103,8 @@ data class MuseAccount(
         lastOpenedAt?.let { o.put("lastOpenedAt", it) }
         o.put("autoApprove", autoApprove)
         avatarFile?.let { o.put("avatarFile", it) }
+        o.put("unreadCount", unreadCount)
+        o.put("cardTheme", cardTheme)
         return o
     }
 
@@ -120,7 +126,9 @@ data class MuseAccount(
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                 lastOpenedAt = if (o.has("lastOpenedAt")) o.optLong("lastOpenedAt") else null,
                 autoApprove = o.optBoolean("autoApprove"),
-                avatarFile = o.optString("avatarFile").ifEmpty { null }
+                avatarFile = o.optString("avatarFile").ifEmpty { null },
+                unreadCount = o.optInt("unreadCount"),
+                cardTheme = o.optInt("cardTheme")
             )
         }
     }

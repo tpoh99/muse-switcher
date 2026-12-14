@@ -190,6 +190,46 @@ class Scripts(private val context: Context) {
         } catch (e) { return JSON.stringify({ ok: false }); } })();
     """.trimIndent()
 
+    /** Click a muse.ai toolbar trigger by data-testid (Chats/Search/Settings). */
+    fun webShortcut(testId: String): String = """
+        (() => { try {
+          const el = document.querySelector('[data-testid="$testId"]');
+          if (el) { el.click(); return 'ok'; }
+          return 'missing';
+        } catch (e) { return 'error'; } })();
+    """.trimIndent()
+
+    /**
+     * Unread badge observer: watch for new assistant messages in this
+     * account's page and report through the MultixBridge interface.
+     * Baseline is taken after load so old history never badges.
+     */
+    val unreadObserver: String = """
+        (() => { try {
+          if (window.__multixUnreadObserver) return 'already';
+          const count = () => document.querySelectorAll(
+            '[data-message-author-role="assistant"], [data-role="assistant"], article'
+          ).length;
+          let baseline = null;
+          setTimeout(() => { baseline = count(); }, 4000);
+          let timer = null;
+          const check = () => {
+            if (baseline === null) return;
+            const now = count();
+            if (now > baseline) {
+              baseline = now;
+              try { window.MultixBridge.incoming(); } catch (_) {}
+            }
+          };
+          window.__multixUnreadObserver = new MutationObserver(() => {
+            clearTimeout(timer); timer = setTimeout(check, 1500);
+          });
+          window.__multixUnreadObserver.observe(document.body,
+            { childList: true, subtree: true });
+          return 'ok';
+        } catch (e) { return 'error'; } })();
+    """.trimIndent()
+
     /** iOS composerHasDraft, adapter injected the same way. */
     fun composerDraft(): String = """
         (() => { try {

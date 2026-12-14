@@ -133,6 +133,13 @@ class WebViewManager(
     /** Accounts whose WebView must not be evicted (on screen / in a group wave). */
     var protectedIds: () -> Set<String> = { emptySet() }
     var onRendererGone: ((String) -> Unit)? = null
+    /** New assistant reply seen in a background account page. */
+    var onIncomingMessage: ((String) -> Unit)? = null
+
+    inner class UnreadBridge(private val accountId: String) {
+        @android.webkit.JavascriptInterface
+        fun incoming() { onIncomingMessage?.invoke(accountId) }
+    }
     /**
      * MainActivity shows the current host in the account bar and the popup
      * bar (anti-phishing: containment keeps unknown hosts in-app, so the
@@ -273,6 +280,7 @@ class WebViewManager(
                 setOf("https://muse.ai", "https://*.muse.ai")
             )
         }
+        view.addJavascriptInterface(UnreadBridge(accountId), "MultixBridge")
         view.webViewClient = Client(accountId)
         view.webChromeClient = Chrome(accountId)
         view.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
@@ -619,6 +627,7 @@ class WebViewManager(
             if (store.account(accountId)?.autoApprove == true) {
                 view.evaluateJavascript(scripts.autoApprove(true), null)
             }
+            view.evaluateJavascript(scripts.unreadObserver, null)
             quota.refresh(accountId, view)
             scope.launch {
                 delay(6000)
